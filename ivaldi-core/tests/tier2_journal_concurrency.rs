@@ -1,10 +1,12 @@
-use ivaldi_core::undo::{Journal, types::{JournalEntry, ActionType}};
-use tempfile::TempDir;
+use ivaldi_core::undo::{
+    Journal,
+    types::{ActionType, JournalEntry},
+};
 use std::path::PathBuf;
+use tempfile::TempDir;
 
-use std::thread;
 use std::sync::{Arc, Barrier};
-
+use std::thread;
 
 #[test]
 fn test_journal_concurrency() {
@@ -26,11 +28,11 @@ fn test_journal_concurrency() {
         handles.push(thread::spawn(move || {
             let j = Journal::open(&p).unwrap();
             b.wait(); // Synchonize start
-            
+
             for k in 0..10 {
                 let entry = JournalEntry::new(
-                    ActionType::Create, 
-                    PathBuf::from(format!("file_{}_{}.txt", i, k))
+                    ActionType::Create,
+                    PathBuf::from(format!("file_{}_{}.txt", i, k)),
                 );
                 j.append(&entry).unwrap();
             }
@@ -43,7 +45,11 @@ fn test_journal_concurrency() {
 
     // Verify
     let entries = journal.read_all().unwrap();
-    assert_eq!(entries.len(), 100, "Should have 100 entries (10 threads * 10 writes)");
-    
+    assert_eq!(
+        entries.len(),
+        100,
+        "Should have 100 entries (10 threads * 10 writes)"
+    );
+
     // Integrity check (parse check is implicit in read_all unwrapping)
 }

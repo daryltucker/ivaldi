@@ -5,6 +5,3 @@
 
 [settings]
 enable_gitignore = false
-
-# No API key in tests
-# api_key = ""

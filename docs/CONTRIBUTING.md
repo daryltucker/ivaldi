@@ -1,6 +1,6 @@
 # Contributing to Ivaldi-MCP 🤝
 
-We welcome contributions! As part of the Mahal ecosystem, we follow specific engineering and documentation standards.
+We welcome contributions! These are the engineering and documentation standards we hold ourselves to.
 
 ## 📐 Engineering Principles
 
@@ -12,8 +12,8 @@ We welcome contributions! As part of the Mahal ecosystem, we follow specific eng
 ## 🛠️ Development Workflow
 
 ### 1. Environment
-- Install `cargo-nextest` and `llvm-cov`.
-- Ensure `nproc` is available on your system.
+- `make dev-tools` installs what the gate needs (`cargo-nextest`, `cargo-llvm-cov`).
+- Linux builds need `libsystemd` headers (`read_syslogs`).
 
 ### 2. Implementation
 - Add logic to `ivaldi-core`.
@@ -34,11 +34,11 @@ We welcome contributions! As part of the Mahal ecosystem, we follow specific eng
 
 ### 4. Verification
 ```bash
-# Start server in one terminal
-cargo run --bin ivaldi-server -- --transport stdio
-
-# In another terminal, check tools are available
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | jq '.result.tools[].name'
+# List the tools the server you just built serves
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"dev","version":"0"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | cargo run -q --bin ivaldi-server 2>/dev/null | jq -r 'select(.id==2) | .result.tools[].name'
 ```
 
 ### 5. Common Mistakes
@@ -56,6 +56,6 @@ make check  # Runs fmt, clippy, and coverage-enforced tests
 
 ## 📜 Pull Request Process
 
-1.  Update the `CHANGELOG.md` (if exists).
+1.  Add your change to `CHANGELOG.md`, under the version being prepared.
 2.  Ensure `make check` passes with 0 warnings and 0 uncovered files.
 3.  Include a brief description of how you verified your changes.

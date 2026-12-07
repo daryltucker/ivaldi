@@ -4,9 +4,9 @@
 #   Human-facing command-line interface for ivaldi operations.
 #   Translates CLI arguments into core operations.
 #
-# ARCHITECTURE:
-#   main.rs      → Entry point, clap argument parsing
-#   commands/    → Subcommand handlers (find, read, write, etc.)
+# ARCHITECTURE (src/):
+#   main.rs      → Entry point; dispatches each subcommand to ivaldi-core
+#   args.rs      → clap definitions (find, read, list, write, edit, undo, status)
 #   output.rs    → Terminal output formatting
 #
 # PHILOSOPHY:
@@ -19,7 +19,7 @@
 #   This crate is for humans. Agents use ivaldi-server (MCP).
 #   But both share the same core logic and response format.
 #
-# See: docs/MAN_HUMAN.md (once implemented)
+# See: docs/MAN_HUMAN.md
 
 [package]
 name = "ivaldi-cli"
@@ -27,7 +27,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-repository = "https://github.com/daryltucker/ivaldi"
+repository.workspace = true
 
 [[bin]]
 name = "ivaldi"
@@ -44,6 +44,9 @@ tracing-subscriber.workspace = true
 tokio.workspace = true
 vecdb-common.workspace = true
 colored = "3.1.1"
+
+[dev-dependencies]
+tempfile = "3"
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/ivaldi-{ target }.tar.gz"

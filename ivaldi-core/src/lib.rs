@@ -10,21 +10,19 @@
 //! ## ARCHITECTURE
 //!
 //! ```text
-//! ivaldi-core/
-//! ├── response.rs   → IvaldiResponse<T>, AdvisoryMessage
-//! ├── advisory.rs   → Advisory message construction helpers
-//! ├── file_ops.rs   → File operations (find, read, write, edit)
-//! ├── ast_edit.rs   → AST-based editing via vecq (future)
-//! ├── undo.rs       → Operation journal and undo stack
-//! └── .agentignore  → noise-filter for agent file-walking
+//! ivaldi-core/src/
+//! ├── response.rs, advisory.rs, error.rs → IvaldiResponse<T>, advisories, errors
+//! ├── navigate/, list/, observe/         → find, list, read / search / analyze (vecq)
+//! ├── mutate/, ast_edit/, markdown/      → write and edit by element, symbol, section
+//! ├── undo/                              → operation journal and pre-edit backups
+//! └── session/, heuristics/, wisdom.rs, policy.rs, config.rs, meta.rs
 //! ```
 //!
 //! ## KEY TYPES
 //!
 //! - [`IvaldiResponse<T>`] - All operations return this wrapper
 //! - [`AdvisoryMessage`] - Third channel messages (tool/server/adt)
-//! - [`FileTarget`] - Path or AST node reference
-//! - [`Operation`] - Journaled operation for undo
+//! - [`error::IvaldiError`] - Structured errors with codes and hints
 //!
 //! ## THE THIRD CHANNEL (stdinfo)
 //!
@@ -50,29 +48,27 @@
 //! 4. **Operations are journaled** - undo stack for recovery
 //! 5. **AST-first editing** - node references, not line numbers
 //!
-//! See: `docs/PHILOSOPHY.md` for full philosophy documentation.
+//! See `docs/AGENTS.md` (the agent contract) and `docs/ADVISORIES.md` (the Third Channel).
 
-pub mod response;
 pub mod advisory;
+pub mod ast_edit; // Phase 2
+pub mod config; // Global Configuration
 pub mod error;
-pub mod navigate;   // Phase 1 (Radar)
-pub mod observe;    // Phase 1 (Telescope)
-pub mod list;       // Phase 1 (Sensors)
-// pub mod file_ops;   // Phase 1 (Legacy/Refactor target)
-pub mod ast_edit;   // Phase 2
-pub mod undo;       // Phase 1.4 (Journal)
-pub mod lifecycle; // Added lifecycle module
-pub mod mutate;     // Phase 1.4 (The Hammer)
 pub mod heuristics; // The Opinion Module
+pub mod list;
+pub mod markdown; // Sections as addresses: `section: ["Title", "Tasks"]`
+pub mod meta;
+pub mod mutate; // Phase 1.4 (The Hammer)
+pub mod navigate; // Phase 1 (Radar)
+pub mod observe; // Phase 1 (Telescope)
+pub mod response; // Phase 1 (Sensors)
+pub mod session; // Phase 4 (Sessions)
+pub mod undo; // Phase 1.4 (Journal)
 pub mod util;
-pub mod wisdom;     // Phase 4 (The Wisdom Layer)
-pub mod config;     // Global Configuration
-pub mod session;    // Phase 4 (Sessions)
-pub mod meta;       // Phase 4 (IDE Metadata)
-// pub mod aiignore;   // Phase 1
+pub mod wisdom; // Phase 4 (The Wisdom Layer)
 
-pub use response::IvaldiResponse;
-pub use advisory::{AdvisoryMessage, AdvisoryLevel, AdvisorySource};
+pub use advisory::{AdvisoryLevel, AdvisoryMessage, AdvisorySource};
 pub use meta::IdeMetadata;
-pub mod policy;
+pub use response::IvaldiResponse;
 pub mod execution;
+pub mod policy;

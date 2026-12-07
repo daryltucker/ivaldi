@@ -4,7 +4,7 @@
 //! It produces responses compatible with the OpenAI API specification.
 
 use ivaldi_core::IvaldiResponse;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Format a successful OpenAI response
 ///

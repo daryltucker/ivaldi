@@ -52,7 +52,7 @@ fn test_global_policy_enforcement() {
     reader.read_line(&mut line).unwrap();
 
     // Call echo -> Should be DENIED by Global Policy
-    stdin.write_all(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_command", "arguments": {"command": "echo", "args": ["global test"]}}}).to_string().as_bytes()).unwrap();
+    stdin.write_all(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_command", "arguments": {"command": "echo", "args": ["global test"], "description": "echo under the global policy"}}}).to_string().as_bytes()).unwrap();
     stdin.write_all(b"\n").unwrap();
 
     line.clear();
@@ -69,6 +69,7 @@ fn test_global_policy_enforcement() {
     );
 
     child.kill().unwrap();
+    child.wait().ok();
 
     // Check for MCP error format: result.isError == true
     let is_error = resp
@@ -84,7 +85,7 @@ fn test_global_policy_enforcement() {
         .and_then(|c| c.as_str());
 
     assert!(
-        is_error && error_code == Some("-32003"),
+        is_error && error_code == Some("policy_deny"),
         "Should be DENIED by Global Policy (isError: {}, error_code: {:?}). Log: {}",
         is_error,
         error_code,

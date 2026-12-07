@@ -2,33 +2,15 @@ use crate::execution::SafetyConfig;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Global configuration for ivaldi tools and server.
-/// 
-/// These settings can be controlled via CLI flags or environment variables.
+/// The server's configuration file (`--config` / `IVALDI_CONFIG`, TOML or
+/// JSON). Server flags and environment variables override it.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, Default)]
 pub struct GlobalConfig {
-    /// Whether to evaluate and restrict operations based on .gitignore.
-    /// 
-    /// CLI: --enable-gitignore
-    /// ENV: IVALDI_ENABLE_GITIGNORE
+    /// Honour .gitignore in find_files, list_dir and search_code (also `--enable-gitignore` / `IVALDI_ENABLE_GITIGNORE`).
     #[serde(default)]
     pub enable_gitignore: bool,
 
-    /// API Key for authenticated services (e.g. VecDB Cloud)
-    /// 
-    /// CLI: --api-key
-    /// ENV: IVALDI_API_KEY
-    #[serde(default)]
-    pub api_key: Option<String>,
-
-    /// Path to a custom configuration file
-    /// 
-    /// CLI: --config
-    /// ENV: IVALDI_CONFIG
-    #[serde(default)]
-    pub config_path: Option<String>,
-
-    /// Execution safety configuration
+    /// run_command sandboxing (also `--exec-sandboxing`).
     #[serde(default)]
     pub safety: SafetyConfig,
 }
@@ -45,5 +27,38 @@ impl GlobalConfig {
             return Ok(config);
         }
         Ok(Self::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_load_defaults_when_no_path() {
+        let config = GlobalConfig::load(None).expect("defaults");
+        assert!(!config.enable_gitignore);
+    }
+
+    #[test]
+    fn test_load_toml_and_json() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let toml_path = dir.path().join("config.toml");
+        std::fs::write(&toml_path, "enable_gitignore = true\n").expect("write");
+        let config = GlobalConfig::load(Some(&toml_path)).expect("toml");
+        assert!(config.enable_gitignore);
+
+        let json_path = dir.path().join("config.json");
+        std::fs::write(&json_path, r#"{"enable_gitignore": true}"#).expect("write");
+        let config = GlobalConfig::load(Some(&json_path)).expect("json");
+        assert!(config.enable_gitignore);
+    }
+
+    #[test]
+    fn test_load_invalid_is_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "not = [valid").expect("write");
+        assert!(GlobalConfig::load(Some(&path)).is_err());
     }
 }

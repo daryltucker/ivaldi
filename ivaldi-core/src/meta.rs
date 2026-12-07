@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// Metadata provided by the IDE context for every tool call.
 ///
@@ -18,12 +18,12 @@ pub struct IdeMetadata {
     #[serde(alias = "antigravity.google/conversation_id")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation_id: Option<String>,
-    
+
     /// The active file being edited (if any).
     #[serde(alias = "antigravity.google/active_file")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_file: Option<String>,
-    
+
     /// The line number of the cursor (if any).
     #[serde(alias = "antigravity.google/cursor_line")]
     #[serde(skip_serializing_if = "Option::is_none")]

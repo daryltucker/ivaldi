@@ -6,7 +6,7 @@
 #
 # ARCHITECTURE:
 #   ivaldi-core   → Types, traits, file operations, AST editing
-#   ivaldi-cli    → Human-facing command-line interface  
+#   ivaldi-cli    → Human-facing command-line interface
 #   ivaldi-server → MCP JSON-RPC server for agents
 #
 # PHILOSOPHY:
@@ -15,18 +15,18 @@
 #   - Pre-flight validation (check before write)
 #   - Undo stack (every operation reversible)
 #
-# See: docs/PHILOSOPHY.md, docs/planning/ROADMAP.md
+# See: README.md, docs/AGENTS.md (the agent contract), docs/MCP_SERVER.md (transport).
 
 [workspace]
 resolver = "2"
 members = [
     "ivaldi-core",
-    "ivaldi-cli", 
+    "ivaldi-cli",
     "ivaldi-server",
 ]
 
 [workspace.package]
-version = "1.0.5"
+version = "1.1.0"
 edition = "2024"
 authors = ["Daryl Tucker"]
 license = "MIT"
@@ -60,8 +60,8 @@ tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 
 # Internal
 ivaldi-core = { path = "ivaldi-core" } # Correct for local member
-vecdb-common = { git = "https://github.com/daryltucker/vecdb", tag = "v1.0.4" }
-vecq = { git = "https://github.com/daryltucker/vecdb", tag = "v1.0.4" }
+vecdb-common = { git = "https://github.com/daryltucker/vecdb", tag = "v1.2.0" }
+vecq = { git = "https://github.com/daryltucker/vecdb", tag = "v1.2.0" }
 
 [workspace.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/ivaldi-{ target }.tar.gz"

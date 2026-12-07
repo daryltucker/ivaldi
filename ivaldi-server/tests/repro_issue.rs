@@ -1,11 +1,12 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
 #[test]
 fn test_read_file_content_is_raw_text() {
-    let mut child = Command::new("cargo")
-        .args(["run", "-p", "ivaldi-server", "--", "--transport", "stdio"])
+    // The outer cargo already built this binary; never `cargo run` from a test.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ivaldi-server"))
+        .args(["--transport", "stdio"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -54,16 +55,32 @@ fn test_read_file_content_is_raw_text() {
     reader.read_line(&mut line).unwrap();
     drop(stdin);
     child.kill().ok();
+    child.wait().ok();
 
     let response: Value = serde_json::from_str(&line).expect("Failed to parse response");
     let result = response.get("result").expect("No result field");
-    let content = result.get("content").expect("No content field").as_array().expect("content is not array");
+    let content = result
+        .get("content")
+        .expect("No content field")
+        .as_array()
+        .expect("content is not array");
     let first_item = &content[0];
-    let text = first_item.get("text").expect("No text field").as_str().expect("text is not string");
+    let text = first_item
+        .get("text")
+        .expect("No text field")
+        .as_str()
+        .expect("text is not string");
 
     println!("DEBUG TEXT: {}", text);
 
     // If it's the bug, text will start with '{' (JSON)
-    assert!(!text.trim().starts_with('{'), "Text should be raw content, but got JSON: {}", text);
-    assert!(text.contains("[package]"), "Text should contain Cargo.toml content");
+    assert!(
+        !text.trim().starts_with('{'),
+        "Text should be raw content, but got JSON: {}",
+        text
+    );
+    assert!(
+        text.contains("[package]"),
+        "Text should contain Cargo.toml content"
+    );
 }

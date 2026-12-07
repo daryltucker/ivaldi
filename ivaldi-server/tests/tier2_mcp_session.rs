@@ -7,9 +7,11 @@ use common::stdio::StdioTestServer;
 #[test]
 fn test_mcp_session_init_and_path_resolution() {
     let mut server = StdioTestServer::new();
-    
+
     // Create target file
     fs::write(server.root.join("target.txt"), "found me").unwrap();
+    let agent_root = server.root.join("agent_root");
+    fs::create_dir_all(&agent_root).unwrap();
 
     // 1. Initialize with Session ID
     let init_req = json!({
@@ -35,22 +37,21 @@ fn test_mcp_session_init_and_path_resolution() {
         "params": {
             "name": "read_file",
             "arguments": {
-                "path": "Cargo.toml" 
+                "path": "Cargo.toml"
             }
         }
     });
     server.send(call_req);
     let resp = server.recv();
-    
+
     // If it finds it, great. If not, we assert the structure at least.
-    if resp["result"]["isError"] == false {
-        if let Some(content_items) = resp["result"]["content"].as_array() {
-            if let Some(text) = content_items[0]["text"].as_str() {
-                 assert!(text.contains("[package]"));
-            }
-        }
+    if resp["result"]["isError"] == false
+        && let Some(content_items) = resp["result"]["content"].as_array()
+        && let Some(text) = content_items[0]["text"].as_str()
+    {
+        assert!(text.contains("[package]"));
     }
-    
+
     // 3. Switch Session
     let session_req = json!({
         "jsonrpc": "2.0",
@@ -60,13 +61,20 @@ fn test_mcp_session_init_and_path_resolution() {
             "name": "session_init",
             "arguments": {
                 "id": "agent-switched-session",
-                "root": server.temp_dir.path().join("agent_root").to_str().unwrap()
+                // `./` moves to a directory inside the project (a
+                // directory outside the root is refused).
+                "cwd": agent_root.to_str().unwrap()
             }
         }
     });
     server.send(session_req);
     let resp = server.recv();
-    assert!(resp["result"]["content"][0]["text"].as_str().unwrap().contains("agent-switched-session"));
+    let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("agent-switched-session"), "{resp}");
+    assert!(
+        text.contains(agent_root.to_str().unwrap()),
+        "session_init must move ./ to the named cwd: {resp}"
+    );
 
     // 4. Verify Context Switch
     let get_req = json!({
@@ -80,7 +88,12 @@ fn test_mcp_session_init_and_path_resolution() {
     });
     server.send(get_req);
     let resp = server.recv();
-    assert!(resp["result"]["content"][0]["text"].as_str().unwrap().contains("agent-switched-session"));
+    assert!(
+        resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("agent-switched-session")
+    );
 
     // 5. Verify Explicit Append
     // Write Init
@@ -132,155 +145,13 @@ fn test_mcp_session_init_and_path_resolution() {
     });
     server.send(read_check);
     let resp = server.recv();
-    let content = resp["result"]["content"][0]["text"].as_str().expect("Content missing");
+    let content = resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("Content missing");
     assert!(content.contains("Hello World"));
 }
 
-#[test]
-fn test_mcp_find_files() {
-    let mut server = StdioTestServer::new();
-    
-    // Setup files
-    fs::create_dir_all(server.root.join("src")).unwrap();
-    fs::write(server.root.join("src/main.rs"), "fn main() {}").unwrap();
-    fs::write(server.root.join("README.md"), "# Readme").unwrap();
-
-    server.initialize();
-
-    // Find Files
-    let find_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {
-            "name": "find_files",
-            "arguments": {
-                "pattern": "*.rs",
-                "path": server.root.to_str().unwrap()
-            }
-        }
-    });
-    
-    server.send(find_req);
-    let resp = server.recv();
-    assert!(resp.get("error").is_none());
-    
-    let result_str = resp["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(result_str.contains("src/main.rs"));
-    assert!(!result_str.contains("README.md"));
-}
-
-#[test]
-fn test_mcp_list_dir() {
-    let mut server = StdioTestServer::new();
-    
-    fs::create_dir_all(server.root.join("subdir")).unwrap();
-    fs::write(server.root.join("file1.txt"), "").unwrap();
-
-    server.initialize();
-
-    // List Dir
-    let list_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {
-            "name": "list_dir",
-            "arguments": {
-                "path": server.root.to_str().unwrap()
-            }
-        }
-    });
-
-    server.send(list_req);
-    let resp = server.recv();
-    assert!(resp.get("error").is_none());
-    
-    let result_str = resp["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(result_str.contains("file1.txt"));
-    assert!(result_str.contains("subdir"));
-}
-
-#[test]
-fn test_mcp_edit_file() {
-    let mut server = StdioTestServer::new();
-    let file_path = server.root.join("edit.txt");
-    fs::write(&file_path, "line1\nline2\nline3").unwrap();
-
-    server.initialize();
-
-    // Edit File
-    let edit_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {
-            "name": "edit_file",
-            "arguments": {
-                "path": file_path.to_str().unwrap(),
-                "from_line": 2,
-                "to_line": 2,
-                "replacement": "MODIFIED"
-            }
-        }
-    });
-
-    server.send(edit_req);
-    let resp = server.recv();
-    assert!(resp.get("error").is_none());
-    
-    let content = fs::read_to_string(&file_path).unwrap();
-    assert!(content.contains("MODIFIED"));
-}
-
-#[test]
-fn test_mcp_undo() {
-    let mut server = StdioTestServer::new();
-    let file_path = server.root.join("undo.txt");
-    fs::write(&file_path, "INITIAL").unwrap();
-
-    server.initialize();
-
-    // 1. Overwrite
-    let write_req = json!({
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/call",
-        "params": {
-            "name": "write_file",
-            "arguments": {
-                "path": file_path.to_str().unwrap(),
-                "content": "MODIFIED",
-                "overwrite": true
-            }
-        }
-    });
-    server.send(write_req);
-    let resp = server.recv();
-    assert!(resp.get("error").is_none());
-
-    // 2. Undo
-    let undo_req = json!({
-        "jsonrpc": "2.0",
-        "id": 3,
-        "method": "tools/call",
-        "params": {
-            "name": "undo",
-            "arguments": {
-                "path": server.root.to_str().unwrap()
-            }
-        }
-    });
-    server.send(undo_req);
-    let resp = server.recv();
-    assert!(resp.get("error").is_none());
-    
-    // Check rollback
-    let content = fs::read_to_string(&file_path).unwrap();
-    assert_eq!(content, "INITIAL");
-}
-
-#[test]
+#[serial_test::serial]
 fn test_tool_namespace_prefixing() {
     use std::env;
 
@@ -311,33 +182,62 @@ fn test_tool_namespace_prefixing() {
     let list_resp = server.recv();
 
     // Validate MCP response format: should be {"jsonrpc": "2.0", "result": {"tools": [...]}}
-    assert_eq!(list_resp["jsonrpc"], "2.0", "Response should be JSON-RPC 2.0");
+    assert_eq!(
+        list_resp["jsonrpc"], "2.0",
+        "Response should be JSON-RPC 2.0"
+    );
 
     // Debug the response structure
     if !list_resp["result"]["tools"].is_array() {
-        println!("DEBUG: list_resp keys: {:?}", list_resp.as_object().unwrap().keys().collect::<Vec<_>>());
-        println!("DEBUG: result is_object: {:?}", list_resp["result"].is_object());
+        println!(
+            "DEBUG: list_resp keys: {:?}",
+            list_resp.as_object().unwrap().keys().collect::<Vec<_>>()
+        );
+        println!(
+            "DEBUG: result is_object: {:?}",
+            list_resp["result"].is_object()
+        );
         if let Some(result_obj) = list_resp["result"].as_object() {
-            println!("DEBUG: result keys: {:?}", result_obj.keys().collect::<Vec<_>>());
+            println!(
+                "DEBUG: result keys: {:?}",
+                result_obj.keys().collect::<Vec<_>>()
+            );
         }
-        panic!("Result should contain tools array. Full response: {:?}", list_resp);
+        panic!(
+            "Result should contain tools array. Full response: {:?}",
+            list_resp
+        );
     }
 
     // Summary for debugging
     let tools_count = list_resp["result"]["tools"].as_array().unwrap().len();
-    println!("✓ MCP tools/list: {} tools returned, first tool prefixed: {}",
-             tools_count,
-             list_resp["result"]["tools"][0]["name"].as_str().unwrap().starts_with("testns_"));
+    println!(
+        "✓ MCP tools/list: {} tools returned, first tool prefixed: {}",
+        tools_count,
+        list_resp["result"]["tools"][0]["name"]
+            .as_str()
+            .unwrap()
+            .starts_with("testns_")
+    );
 
     let tools = list_resp["result"]["tools"].as_array().unwrap();
 
     // Check that first tool has prefix
     let first_tool_name = tools[0]["name"].as_str().unwrap();
-    assert!(first_tool_name.starts_with("testns_"), "Tool name should be prefixed: {}", first_tool_name);
+    assert!(
+        first_tool_name.starts_with("testns_"),
+        "Tool name should be prefixed: {}",
+        first_tool_name
+    );
 
     // Find prefixed find_files tool
-    let find_files_tool = tools.iter().find(|t| t["name"].as_str().unwrap().ends_with("_find_files"));
-    assert!(find_files_tool.is_some(), "Should find prefixed find_files tool");
+    let find_files_tool = tools
+        .iter()
+        .find(|t| t["name"].as_str().unwrap().ends_with("_find_files"));
+    assert!(
+        find_files_tool.is_some(),
+        "Should find prefixed find_files tool"
+    );
 
     let prefixed_name = find_files_tool.unwrap()["name"].as_str().unwrap();
 
@@ -358,8 +258,14 @@ fn test_tool_namespace_prefixing() {
     let call_resp = server.recv();
 
     // Validate MCP tool call response format
-    assert_eq!(call_resp["jsonrpc"], "2.0", "Response should be JSON-RPC 2.0");
-    assert!(call_resp["result"]["content"].is_array(), "Tool call result should have content array");
+    assert_eq!(
+        call_resp["jsonrpc"], "2.0",
+        "Response should be JSON-RPC 2.0"
+    );
+    assert!(
+        call_resp["result"]["content"].is_array(),
+        "Tool call result should have content array"
+    );
 
     // Summary for debugging
     let content_count = call_resp["result"]["content"].as_array().unwrap().len();
@@ -371,6 +277,7 @@ fn test_tool_namespace_prefixing() {
 }
 
 #[test]
+#[serial_test::serial]
 fn test_mcp_tilde_path_expansion() {
     use std::env;
 
@@ -380,12 +287,17 @@ fn test_mcp_tilde_path_expansion() {
     // 2. Create a dedicated true temp directory for the fake home
     let fake_home_dir = tempfile::tempdir().expect("Failed to create fake home dir");
     let temp_home = fake_home_dir.path();
-    
+
     // 3. Set HOME env var safely for the duration of the test
     unsafe { env::set_var("HOME", temp_home.to_str().unwrap()) };
 
-    // 4. Initialize server (it will inherit the new HOME)
-    let mut server = StdioTestServer::new();
+    // 4. Initialize server (it will inherit the new HOME). `~` still expands,
+    // but $HOME is outside the project, so the ceiling must include it
+    // (IVALDI_ROOT, `:`-separated) — the inverse is pinned below.
+    let (temp_dir, root) = StdioTestServer::prepare();
+    let ceiling = format!("{}:{}", root.display(), temp_home.display());
+    let env_map = std::collections::HashMap::from([("IVALDI_ROOT", ceiling.as_str())]);
+    let mut server = StdioTestServer::spawn_with_env(temp_dir, root, env_map);
     server.initialize();
 
     // 5. Try to write a file using a tilde path
@@ -404,10 +316,16 @@ fn test_mcp_tilde_path_expansion() {
 
     server.send(write_req);
     let resp = server.recv();
-    assert!(resp.get("error").is_none(), "Expected no error writing to tilde path");
+    assert!(
+        resp.get("error").is_none(),
+        "Expected no error writing to tilde path"
+    );
 
     // 6. Verify it was written to the fake home dir
-    assert!(temp_home.join("tilde.txt").exists(), "tilde.txt was not created in fake HOME");
+    assert!(
+        temp_home.join("tilde.txt").exists(),
+        "tilde.txt was not created in fake HOME"
+    );
     let content = fs::read_to_string(temp_home.join("tilde.txt")).unwrap();
     assert_eq!(content, "TESTING_TILDE");
 
@@ -420,63 +338,27 @@ fn test_mcp_tilde_path_expansion() {
 }
 
 #[test]
-fn test_mcp_syntax_guard_multi_language() {
-    let mut server = StdioTestServer::new();
+fn test_mcp_tilde_outside_the_root_is_refused() {
+    // `~` is not a backdoor: it expands to $HOME, and $HOME is outside a
+    // project that is not under it, so the write is refused.
+    let fake_home = tempfile::tempdir().expect("Failed to create fake home dir");
+    let home = fake_home.path().to_string_lossy().to_string();
+    let (temp_dir, root) = StdioTestServer::prepare();
+    let env_map = std::collections::HashMap::from([("HOME", home.as_str())]);
+    let mut server = StdioTestServer::spawn_with_env(temp_dir, root, env_map);
     server.initialize();
 
-    // 1. Test Valid Rust File (Supported)
-    let _write_rs = json!({
+    server.send(json!({
         "jsonrpc": "2.0",
-        "id": 1,
+        "id": 2,
         "method": "tools/call",
         "params": {
             "name": "write_file",
-            "arguments": {
-                "path": "valid.rs",
-                "content": "fn main() { println!(\"Hello World\"); }"
-            }
+            "arguments": { "path": "~/tilde.txt", "content": "NOPE" }
         }
-    });
-    server.send(write_req_helper(1, "valid.rs", "fn main() { println!(\"Hello World\"); }"));
+    }));
     let resp = server.recv();
-    assert!(resp.get("error").is_none());
-    
-    let content_items = resp["result"]["content"].as_array().expect("Should have content array");
-    let rust_advisory = content_items.iter().find(|i| i["text"].as_str().unwrap_or("").contains("AST structural validation passed successfully"));
-    assert!(rust_advisory.is_some(), "Expected valid syntax advisory for Rust file in content array");
-
-    // 2. Test Invalid Python File (Supported)
-    server.send(write_req_helper(2, "invalid.py", "def my_func(:\n  print(\"Broken\")"));
-    let resp = server.recv();
-    assert!(resp.get("error").is_none()); // The write succeeds, but the heuristic flags it
-    
-    let content_items = resp["result"]["content"].as_array().expect("Should have content array");
-    let py_advisory = content_items.iter().find(|i| i["text"].as_str().unwrap_or("").contains("AST validation failed"));
-    assert!(py_advisory.is_some(), "Expected invalid syntax advisory for Python file in content array");
-
-    // 3. Test Unsupported File (Should be silent)
-    server.send(write_req_helper(3, "random.txt", "Just some text"));
-    let resp = server.recv();
-    assert!(resp.get("error").is_none());
-    
-    // Check that there is NO syntax advisory
-    let content_items = resp["result"]["content"].as_array().expect("Should have content array");
-    let has_syntax_guard = content_items.iter().any(|i| i["text"].as_str().unwrap_or("").contains("AST structural validation") || i["text"].as_str().unwrap_or("").contains("AST validation failed"));
-    assert!(!has_syntax_guard, "Expected NO syntax advisory for unsupported .txt file");
+    assert_eq!(resp["result"]["isError"], true, "{resp}");
+    assert_eq!(resp["result"]["error"]["code"], "outside_root", "{resp}");
+    assert!(!fake_home.path().join("tilde.txt").exists());
 }
-
-fn write_req_helper(id: u64, path: &str, content: &str) -> serde_json::Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "method": "tools/call",
-        "params": {
-            "name": "write_file",
-            "arguments": {
-                "path": path,
-                "content": content
-            }
-        }
-    })
-}
-

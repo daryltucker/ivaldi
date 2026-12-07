@@ -1,12 +1,24 @@
 {
-  "version": "1.0.5",
+  "version": "1.1.0",
   "protocol": "mcp-2024-11-05",
   "generated_at": "build-time",
   "tools": [
     {
       "name": "find_files",
       "description": "Arguments for the find_files tool\n\n**Behavior**: Searches for files matching a glob pattern. **Safety**: - Max depth: 5 (prevents infinite recursion). - Max entries: 100 (prevents context flooding). - Respects `.agentignore` (signal-to-noise filter). `.gitignore` is opt-in. **Advisory**: Warns if results are truncated. **Usage**: Use to locate files when you don't know the exact path.",
+      "annotations": {
+        "title": "Find files",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "FindFilesArgs",
+        "description": "Arguments for the find_files tool\n\n**Behavior**: Searches for files matching a glob pattern. **Safety**: - Max depth: 5 (prevents infinite recursion). - Max entries: 100 (prevents context flooding). - Respects `.agentignore` (signal-to-noise filter). `.gitignore` is opt-in. **Advisory**: Warns if results are truncated. **Usage**: Use to locate files when you don't know the exact path.",
+        "type": "object",
+        "required": [
+          "pattern"
+        ],
         "properties": {
           "enable_gitignore": {
             "description": "Whether to evaluate and restrict based on .gitignore (default: false)",
@@ -45,20 +57,25 @@
             "type": "integer",
             "minimum": 0
           }
-        },
-        "title": "FindFilesArgs",
-        "description": "Arguments for the find_files tool\n\n**Behavior**: Searches for files matching a glob pattern. **Safety**: - Max depth: 5 (prevents infinite recursion). - Max entries: 100 (prevents context flooding). - Respects `.agentignore` (signal-to-noise filter). `.gitignore` is opt-in. **Advisory**: Warns if results are truncated. **Usage**: Use to locate files when you don't know the exact path.",
-        "type": "object",
-        "required": [
-          "pattern"
-        ],
-        "additionalProperties": false
+        }
       }
     },
     {
       "name": "read_file",
       "description": "Arguments for the read_file tool\n\n**Behavior**: Reads file content. **Safety**: - **Blast Shield**: 10MB limit. - **Binary Protection**: Fails on binary files. - **Smart Truncation**: If no lines specified and >1000 lines, returns head (500) + tail (500). **Usage**: 1. Read without args first. 2. If truncated, use `from_line`/`to_line` to read specific sections. 3. Use `query` for AST-based extraction (e.g., \".functions[]\"). 4. Use `grep` for regex pattern matching.",
+      "annotations": {
+        "title": "Read file",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "ReadFileArgs",
+        "description": "Arguments for the read_file tool\n\n**Behavior**: Reads file content. **Safety**: - **Blast Shield**: 10MB limit. - **Binary Protection**: Fails on binary files. - **Smart Truncation**: If no lines specified and >1000 lines, returns head (500) + tail (500). **Usage**: 1. Read without args first. 2. If truncated, use `from_line`/`to_line` to read specific sections. 3. Use `query` for AST-based extraction (e.g., \".functions[]\"). 4. Use `grep` for regex pattern matching.",
+        "type": "object",
+        "required": [
+          "path"
+        ],
         "properties": {
           "context_lines": {
             "description": "Number of context lines around grep matches (default: 2)",
@@ -91,28 +108,40 @@
             "type": "string"
           },
           "query": {
-            "description": "vecq query for AST-based extraction (e.g., \".functions[]\", \".imports[]\")",
+            "description": "vecq query for AST-based extraction (e.g., \".functions[]\", \".imports[]\"). An element comes back as its exact bytes — the same span `edit_file --query` replaces, so read and write are symmetric. Its doc comment is leading trivia, not part of the element, and is not included; `grep` or a line range shows it.",
             "type": "string"
+          },
+          "section": {
+            "description": "Markdown only: a heading path, outermost first (e.g. `[\"Title\", \"Tasks\"]`). Alone, returns that section's text (heading, content, subsections); with `query`, restricts the query to elements directly under it.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "to_line": {
             "description": "End line (1-indexed, inclusive)",
             "type": "integer",
             "minimum": 0
           }
-        },
-        "title": "ReadFileArgs",
-        "description": "Arguments for the read_file tool\n\n**Behavior**: Reads file content. **Safety**: - **Blast Shield**: 10MB limit. - **Binary Protection**: Fails on binary files. - **Smart Truncation**: If no lines specified and >1000 lines, returns head (500) + tail (500). **Usage**: 1. Read without args first. 2. If truncated, use `from_line`/`to_line` to read specific sections. 3. Use `query` for AST-based extraction (e.g., \".functions[]\"). 4. Use `grep` for regex pattern matching.",
-        "type": "object",
-        "required": [
-          "path"
-        ],
-        "additionalProperties": false
+        }
       }
     },
     {
       "name": "read_files",
-      "description": "Arguments for the read_files tool\n\n**Behavior**: Batch-reads multiple files at once. **Safety**: Inherits individual safety checks from `read_file`. **Usage**: Use to read multiple files at once. Supports safety boundaries for file size and count.",
+      "description": "Arguments for the read_files tool\n\n**Behavior**: Reads several files in one call, each with `read_file`'s shields (10 MB, binary, head/tail truncation past 1000 lines). **Result**: `results` is an array in the order asked — one entry per path with `path` and that file's own `result`. A file that cannot be read is an error entry (`file_not_found`, `binary_detected`, …) and the others are still returned. Two tiers on purpose: a path outside the root refuses the whole call (`outside_root`), because nothing outside the root is read, while a missing file inside it is reported in its entry so one typo does not cost the batch. **Usage**: a handful of related files at once (a module and its tests, a config and its template). For one file, or a range/element/section of one, use `read_file`.",
+      "annotations": {
+        "title": "Read files",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "ReadFilesArgs",
+        "description": "Arguments for the read_files tool\n\n**Behavior**: Reads several files in one call, each with `read_file`'s shields (10 MB, binary, head/tail truncation past 1000 lines). **Result**: `results` is an array in the order asked — one entry per path with `path` and that file's own `result`. A file that cannot be read is an error entry (`file_not_found`, `binary_detected`, …) and the others are still returned. Two tiers on purpose: a path outside the root refuses the whole call (`outside_root`), because nothing outside the root is read, while a missing file inside it is reported in its entry so one typo does not cost the batch. **Usage**: a handful of related files at once (a module and its tests, a config and its template). For one file, or a range/element/section of one, use `read_file`.",
+        "type": "object",
+        "required": [
+          "paths"
+        ],
         "properties": {
           "paths": {
             "type": "array",
@@ -120,20 +149,22 @@
               "type": "string"
             }
           }
-        },
-        "title": "ReadFilesArgs",
-        "description": "Arguments for the read_files tool\n\n**Behavior**: Batch-reads multiple files at once. **Safety**: Inherits individual safety checks from `read_file`. **Usage**: Use to read multiple files at once. Supports safety boundaries for file size and count.",
-        "type": "object",
-        "required": [
-          "paths"
-        ],
-        "additionalProperties": false
+        }
       }
     },
     {
       "name": "list_dir",
       "description": "Arguments for the list_dir tool\n\n**Behavior**: Lists directory contents with metadata (type, size).\n\n**Safety**: - Non-recursive. Use `find_files` for deep search. - Caps output at 1000 items (heuristic safety).\n\n**Usage**: Use to map out local structure, check file existence, or inspect file sizes and modification times in a single directory.",
+      "annotations": {
+        "title": "List directory",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "ListDirArgs",
+        "description": "Arguments for the list_dir tool\n\n**Behavior**: Lists directory contents with metadata (type, size).\n\n**Safety**: - Non-recursive. Use `find_files` for deep search. - Caps output at 1000 items (heuristic safety).\n\n**Usage**: Use to map out local structure, check file existence, or inspect file sizes and modification times in a single directory.",
+        "type": "object",
         "properties": {
           "enable_gitignore": {
             "description": "Whether to evaluate and restrict based on .gitignore (default: false)",
@@ -161,16 +192,17 @@
             "type": "boolean"
           }
         },
-        "title": "ListDirArgs",
-        "description": "Arguments for the list_dir tool\n\n**Behavior**: Lists directory contents with metadata (type, size).\n\n**Safety**: - Non-recursive. Use `find_files` for deep search. - Caps output at 1000 items (heuristic safety).\n\n**Usage**: Use to map out local structure, check file existence, or inspect file sizes and modification times in a single directory.",
-        "type": "object",
-        "additionalProperties": false,
         "required": []
       }
     },
     {
       "name": "run_command",
       "description": "Arguments for the run_command tool\n\n**Behavior**: Executes shell commands with timeout protection and policy controls. **Safety**: Subject to security policy checks. Commands are executed in isolated processes. **Advisory**: Use with caution. Commands may have side effects on the filesystem. **Usage**: Run shell commands like 'git status', 'npm install', or custom scripts.",
+      "annotations": {
+        "title": "Run command",
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
       "inputSchema": {
         "properties": {
           "args": {
@@ -188,8 +220,12 @@
             "description": "Working directory (optional, defaults to project root)",
             "type": "string"
           },
+          "description": {
+            "description": "One-line, human-readable summary of what this invocation does and why (e.g. \"List failing tests in ivaldi-core\"). Required and non-blank: it is what the operator sees for this call in their UI/logs, and the journal records it with the command.",
+            "type": "string"
+          },
           "timeout_ms": {
-            "description": "Timeout in milliseconds (default 5000)",
+            "description": "Timeout in milliseconds (default 30000)",
             "type": "integer",
             "minimum": 0
           }
@@ -199,18 +235,32 @@
         "type": "object",
         "required": [
           "args",
-          "command"
+          "command",
+          "description"
         ],
         "additionalProperties": false
       }
     },
     {
       "name": "write_file",
-      "description": "Arguments for the write_file tool\n\n**Behavior**: Writes full content to a file. Atomic, safe, and backed up. **Smart Default**: If file exists and `overwrite=false`, content is **appended** to the end. **Safety**: - **Backup First**: Original content backed up to `.ivaldi/backups/`. - **Advisory Richness**: Reveals original line/byte count and provides instructions on 'overwrite: true' when an implicit append occurs.",
+      "description": "Arguments for the write_file tool\n\n**Behavior**: Writes full content to a file. Atomic and journaled; a file git does not ignore is backed up first so `undo` can restore it. **An existing file is never touched implicitly**: with neither flag the call is refused (`collision_error`, naming the file). `overwrite: true` replaces it; `append: true` adds to its end; both together are refused (`invalid_arg`). A new file needs no flag. **Safety**: - **Backup First**: the original is copied to `.ivaldi/backups/` unless git ignores the path (then the write is journaled without a copy and an advisory says so). - **Advisory Richness**: an append reports the original line/byte count.",
+      "annotations": {
+        "title": "Write file",
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "WriteFileArgs",
+        "description": "Arguments for the write_file tool\n\n**Behavior**: Writes full content to a file. Atomic and journaled; a file git does not ignore is backed up first so `undo` can restore it. **An existing file is never touched implicitly**: with neither flag the call is refused (`collision_error`, naming the file). `overwrite: true` replaces it; `append: true` adds to its end; both together are refused (`invalid_arg`). A new file needs no flag. **Safety**: - **Backup First**: the original is copied to `.ivaldi/backups/` unless git ignores the path (then the write is journaled without a copy and an advisory says so). - **Advisory Richness**: an append reports the original line/byte count.",
+        "type": "object",
+        "required": [
+          "content",
+          "path"
+        ],
         "properties": {
           "append": {
-            "description": "Append to existing file (default: false)",
+            "description": "Add to the end of an existing file (default: false). Mutually exclusive with `overwrite`.",
             "default": false,
             "type": "boolean"
           },
@@ -219,7 +269,7 @@
             "type": "string"
           },
           "overwrite": {
-            "description": "Overwrite existing file (default: false)",
+            "description": "Replace an existing file (default: false). Mutually exclusive with `append`.",
             "default": false,
             "type": "boolean"
           },
@@ -227,22 +277,31 @@
             "description": "Path to the file to write",
             "type": "string"
           }
-        },
-        "title": "WriteFileArgs",
-        "description": "Arguments for the write_file tool\n\n**Behavior**: Writes full content to a file. Atomic, safe, and backed up. **Smart Default**: If file exists and `overwrite=false`, content is **appended** to the end. **Safety**: - **Backup First**: Original content backed up to `.ivaldi/backups/`. - **Advisory Richness**: Reveals original line/byte count and provides instructions on 'overwrite: true' when an implicit append occurs.",
-        "type": "object",
-        "required": [
-          "content",
-          "path"
-        ],
-        "additionalProperties": false
+        }
       }
     },
     {
       "name": "edit_file",
-      "description": "Arguments for the edit_file tool\n\n**Behavior**: Surgically modifies content using selectors. **Selectors (Exactly one required)**: - `query`: `vecq` query string for AST node matching. - `grep`: Regex pattern for matching a single line. - `from_line`/`to_line`: Exact 1-indexed line range.\n\n**Safety**: - **AST-First**: Nodes are more stable than lines for source code. - **Pre-flight Logic**: Heuristics check for git-ignore and syntax errors.\n\n**Preview Mode**: Set `preview: true` to see the diff without applying changes.\n\n**Usage**: Use to modify specific parts of a file without rewriting the whole content.",
+      "description": "Arguments for the edit_file tool\n\n**Behavior**: Surgically modifies content using selectors. **Selectors (Exactly one required)**: - `query`: `vecq` query string for AST node matching. - `anchor`: Literal text (multi-line supported) that must appear exactly once in the file; replaced verbatim. Parser-independent and whitespace-exact. - `grep`: Regex pattern for matching a single line. - `from_line`/`to_line`: Exact 1-indexed line range.\n\n**Safety**: - **AST-First**: Nodes are more stable than lines for source code. - **Uniqueness**: `anchor` and `query` refuse ambiguous matches, listing each site with surrounding context. - **Failure Context**: every refusal includes the actual source lines around the best candidate, so the retry needs no re-read. - **Pre-flight Logic**: Heuristics check for git-ignore and syntax errors.\n\n**Preview Mode**: Set `preview: true` to see the diff without applying changes.\n\n**Usage**: Use to modify specific parts of a file without rewriting the whole content.",
+      "annotations": {
+        "title": "Edit file",
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "EditFileArgs",
+        "description": "Arguments for the edit_file tool\n\n**Behavior**: Surgically modifies content using selectors. **Selectors (Exactly one required)**: - `query`: `vecq` query string for AST node matching. - `anchor`: Literal text (multi-line supported) that must appear exactly once in the file; replaced verbatim. Parser-independent and whitespace-exact. - `grep`: Regex pattern for matching a single line. - `from_line`/`to_line`: Exact 1-indexed line range.\n\n**Safety**: - **AST-First**: Nodes are more stable than lines for source code. - **Uniqueness**: `anchor` and `query` refuse ambiguous matches, listing each site with surrounding context. - **Failure Context**: every refusal includes the actual source lines around the best candidate, so the retry needs no re-read. - **Pre-flight Logic**: Heuristics check for git-ignore and syntax errors.\n\n**Preview Mode**: Set `preview: true` to see the diff without applying changes.\n\n**Usage**: Use to modify specific parts of a file without rewriting the whole content.",
+        "type": "object",
+        "required": [
+          "path",
+          "replacement"
+        ],
         "properties": {
+          "anchor": {
+            "description": "Literal anchor selector: exact text to replace (must occur exactly once). Whitespace matters — copy the text verbatim from the file.",
+            "type": "string"
+          },
           "from_line": {
             "description": "Start line (1-indexed)",
             "type": "integer",
@@ -262,79 +321,40 @@
             "type": "boolean"
           },
           "query": {
-            "description": "vecq query selector (AST) (e.g., .functions[], .classes[], .structs[], .imports[], .comments[])",
+            "description": "vecq query selector (AST) (e.g., .functions[], .classes[], .structs[], .imports[], .list_items[])",
             "type": "string"
           },
           "replacement": {
             "description": "Replacement content",
             "type": "string"
           },
+          "section": {
+            "description": "Markdown only: restrict `query` to the elements directly under this heading path, outermost first (e.g. `[\"Title\", \"Tasks\"]`). Refused with the real paths when it matches no heading.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "to_line": {
             "description": "End line (1-indexed)",
             "type": "integer",
             "minimum": 0
           }
-        },
-        "title": "EditFileArgs",
-        "description": "Arguments for the edit_file tool\n\n**Behavior**: Surgically modifies content using selectors. **Selectors (Exactly one required)**: - `query`: `vecq` query string for AST node matching. - `grep`: Regex pattern for matching a single line. - `from_line`/`to_line`: Exact 1-indexed line range.\n\n**Safety**: - **AST-First**: Nodes are more stable than lines for source code. - **Pre-flight Logic**: Heuristics check for git-ignore and syntax errors.\n\n**Preview Mode**: Set `preview: true` to see the diff without applying changes.\n\n**Usage**: Use to modify specific parts of a file without rewriting the whole content.",
-        "type": "object",
-        "required": [
-          "path",
-          "replacement"
-        ],
-        "additionalProperties": false
+        }
       }
     },
     {
       "name": "edit_files",
-      "description": "Arguments for the edit_files tool\n\n**Behavior**: Transactional multi-file edit. Either all edits apply successfully, or the entire transaction is rolled back. **Safety**: Atomic and journaled. Inherits safety from `edit_file`. **Usage**: Use when a change spans multiple related files and must be applied consistently (e.g., refactoring a trait and all its usages).",
+      "description": "Arguments for the edit_files tool\n\n**Behavior**: Transactional multi-file edit with **resolve-then-apply** semantics: every selector (including line numbers) is resolved against the ORIGINAL file content, then all edits apply in one pass. An earlier edit can never shift the line numbers of a later one. **Safety**: - Atomic: any missing/ambiguous selector refuses the whole batch — nothing is written. - Overlapping edits to the same region are a hard error. - Journaled per file: each written file is one undoable operation.\n\n**Preview**: set `preview: true` on every edit to get each file's combined diff with nothing written or journaled. A batch is previewed or applied whole: mixing `preview: true` and `false` is refused.\n\n**Usage**: Use when a change spans multiple files, or multiple regions of one file — line-addressed multi-edits to the same file are safe here.",
+      "annotations": {
+        "title": "Edit files (transactional)",
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
       "inputSchema": {
-        "definitions": {
-          "EditFileArgs": {
-            "description": "Arguments for the edit_file tool\n\n**Behavior**: Surgically modifies content using selectors. **Selectors (Exactly one required)**: - `query`: `vecq` query string for AST node matching. - `grep`: Regex pattern for matching a single line. - `from_line`/`to_line`: Exact 1-indexed line range.\n\n**Safety**: - **AST-First**: Nodes are more stable than lines for source code. - **Pre-flight Logic**: Heuristics check for git-ignore and syntax errors.\n\n**Preview Mode**: Set `preview: true` to see the diff without applying changes.\n\n**Usage**: Use to modify specific parts of a file without rewriting the whole content.",
-            "type": "object",
-            "required": [
-              "path",
-              "replacement"
-            ],
-            "properties": {
-              "from_line": {
-                "description": "Start line (1-indexed)",
-                "type": "integer",
-                "minimum": 0
-              },
-              "grep": {
-                "description": "Regex line matching selector",
-                "type": "string"
-              },
-              "path": {
-                "description": "Path to the file to edit",
-                "type": "string"
-              },
-              "preview": {
-                "description": "Preview mode: if true, returns diff without applying changes",
-                "default": false,
-                "type": "boolean"
-              },
-              "query": {
-                "description": "vecq query selector (AST) (e.g., .functions[], .classes[], .structs[], .imports[], .comments[])",
-                "type": "string"
-              },
-              "replacement": {
-                "description": "Replacement content",
-                "type": "string"
-              },
-              "to_line": {
-                "description": "End line (1-indexed)",
-                "type": "integer",
-                "minimum": 0
-              }
-            },
-            "additionalProperties": false
-          }
-        },
+        "additionalProperties": false,
         "title": "EditFilesArgs",
-        "description": "Arguments for the edit_files tool\n\n**Behavior**: Transactional multi-file edit. Either all edits apply successfully, or the entire transaction is rolled back. **Safety**: Atomic and journaled. Inherits safety from `edit_file`. **Usage**: Use when a change spans multiple related files and must be applied consistently (e.g., refactoring a trait and all its usages).",
+        "description": "Arguments for the edit_files tool\n\n**Behavior**: Transactional multi-file edit with **resolve-then-apply** semantics: every selector (including line numbers) is resolved against the ORIGINAL file content, then all edits apply in one pass. An earlier edit can never shift the line numbers of a later one. **Safety**: - Atomic: any missing/ambiguous selector refuses the whole batch — nothing is written. - Overlapping edits to the same region are a hard error. - Journaled per file: each written file is one undoable operation.\n\n**Preview**: set `preview: true` on every edit to get each file's combined diff with nothing written or journaled. A batch is previewed or applied whole: mixing `preview: true` and `false` is refused.\n\n**Usage**: Use when a change spans multiple files, or multiple regions of one file — line-addressed multi-edits to the same file are safe here.",
         "type": "object",
         "required": [
           "edits"
@@ -343,17 +363,80 @@
           "edits": {
             "type": "array",
             "items": {
-              "$ref": "#/definitions/EditFileArgs"
+              "description": "Arguments for the edit_file tool\n\n**Behavior**: Surgically modifies content using selectors. **Selectors (Exactly one required)**: - `query`: `vecq` query string for AST node matching. - `anchor`: Literal text (multi-line supported) that must appear exactly once in the file; replaced verbatim. Parser-independent and whitespace-exact. - `grep`: Regex pattern for matching a single line. - `from_line`/`to_line`: Exact 1-indexed line range.\n\n**Safety**: - **AST-First**: Nodes are more stable than lines for source code. - **Uniqueness**: `anchor` and `query` refuse ambiguous matches, listing each site with surrounding context. - **Failure Context**: every refusal includes the actual source lines around the best candidate, so the retry needs no re-read. - **Pre-flight Logic**: Heuristics check for git-ignore and syntax errors.\n\n**Preview Mode**: Set `preview: true` to see the diff without applying changes.\n\n**Usage**: Use to modify specific parts of a file without rewriting the whole content.",
+              "type": "object",
+              "required": [
+                "path",
+                "replacement"
+              ],
+              "properties": {
+                "anchor": {
+                  "description": "Literal anchor selector: exact text to replace (must occur exactly once). Whitespace matters — copy the text verbatim from the file.",
+                  "type": "string"
+                },
+                "from_line": {
+                  "description": "Start line (1-indexed)",
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "grep": {
+                  "description": "Regex line matching selector",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Path to the file to edit",
+                  "type": "string"
+                },
+                "preview": {
+                  "description": "Preview mode: if true, returns diff without applying changes",
+                  "default": false,
+                  "type": "boolean"
+                },
+                "query": {
+                  "description": "vecq query selector (AST) (e.g., .functions[], .classes[], .structs[], .imports[], .list_items[])",
+                  "type": "string"
+                },
+                "replacement": {
+                  "description": "Replacement content",
+                  "type": "string"
+                },
+                "section": {
+                  "description": "Markdown only: restrict `query` to the elements directly under this heading path, outermost first (e.g. `[\"Title\", \"Tasks\"]`). Refused with the real paths when it matches no heading.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "to_line": {
+                  "description": "End line (1-indexed)",
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false
             }
           }
-        },
-        "additionalProperties": false
+        }
       }
     },
     {
       "name": "rename_symbol",
-      "description": "Arguments for the rename_symbol tool\n\n**Behavior**: AST-aware symbol renaming across files with scope control. **Symbol Types**: function, variable, class, struct, or \"any\" for all types. **Scopes**: file (single file), directory (all files in directory), project (all project files). **Safety**: Atomic multi-file operations with backup and rollback.\n\n**Usage**: Use for safe refactoring of symbols across your codebase.",
+      "description": "Arguments for the rename_symbol tool\n\n**Behavior**: Renames a symbol — its definition and every reference (call sites, imports) — by name. `scope` is `file` by default: the one file at `path`. `directory` and `project` discover the files with the `trace_symbol` walk (`.agentignore` respected, Markdown/text skipped), rewrite them all or none, and journal each file as one undoable operation. Name-based: vecq has no type information, so a variable sharing a function's name is renamed too (an `also_renamed` advisory says so); string literals and comment trivia are never rewritten. **Symbol Types**: `function`, `variable`, `class`/`struct`, `import` or `any` — a check that such an element carries the name, not a filter. **Safety**: atomic across files with rollback; refused when a file under the scope could not be parsed (a rename it might miss).\n\n**Usage**: `{ \"path\": \"src/lib.rs\", \"old_name\": \"parse\", \"new_name\": \"parse_config\", \"scope\": \"project\" }`.",
+      "annotations": {
+        "title": "Rename symbol",
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "RenameSymbolArgs",
+        "description": "Arguments for the rename_symbol tool\n\n**Behavior**: Renames a symbol — its definition and every reference (call sites, imports) — by name. `scope` is `file` by default: the one file at `path`. `directory` and `project` discover the files with the `trace_symbol` walk (`.agentignore` respected, Markdown/text skipped), rewrite them all or none, and journal each file as one undoable operation. Name-based: vecq has no type information, so a variable sharing a function's name is renamed too (an `also_renamed` advisory says so); string literals and comment trivia are never rewritten. **Symbol Types**: `function`, `variable`, `class`/`struct`, `import` or `any` — a check that such an element carries the name, not a filter. **Safety**: atomic across files with rollback; refused when a file under the scope could not be parsed (a rename it might miss).\n\n**Usage**: `{ \"path\": \"src/lib.rs\", \"old_name\": \"parse\", \"new_name\": \"parse_config\", \"scope\": \"project\" }`.",
+        "type": "object",
+        "required": [
+          "new_name",
+          "old_name",
+          "path"
+        ],
         "properties": {
           "new_name": {
             "description": "New name for the symbol",
@@ -364,52 +447,222 @@
             "type": "string"
           },
           "path": {
-            "description": "Path to the file containing the symbol to rename",
+            "description": "The file to rename in (`file` scope), or a file/directory that anchors a `directory`/`project` rename.",
             "type": "string"
           },
           "scope": {
-            "description": "Optional: Scope limitation (file, directory, project) Defaults to \"file\" for safety",
-            "type": "string"
+            "description": "`file` (default), `directory` or `project`.",
+            "anyOf": [
+              {
+                "description": "Where a rename applies.",
+                "oneOf": [
+                  {
+                    "description": "The one file at `path`: its definition and every reference in it.",
+                    "type": "string",
+                    "enum": [
+                      "file"
+                    ]
+                  },
+                  {
+                    "description": "Every file under the directory (`path` itself, or the directory of the file at `path`) that defines, calls or imports the symbol.",
+                    "type": "string",
+                    "enum": [
+                      "directory"
+                    ]
+                  },
+                  {
+                    "description": "Every such file under the project root.",
+                    "type": "string",
+                    "enum": [
+                      "project"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "symbol_type": {
-            "description": "Optional: Specific type of symbol (function, variable, class, etc.) If None, will attempt to match any symbol type",
+            "description": "Optional: the kind the symbol must have (function, variable, class, struct, import); refused when no such element carries the name.",
             "type": "string"
           }
-        },
-        "title": "RenameSymbolArgs",
-        "description": "Arguments for the rename_symbol tool\n\n**Behavior**: AST-aware symbol renaming across files with scope control. **Symbol Types**: function, variable, class, struct, or \"any\" for all types. **Scopes**: file (single file), directory (all files in directory), project (all project files). **Safety**: Atomic multi-file operations with backup and rollback.\n\n**Usage**: Use for safe refactoring of symbols across your codebase.",
+        }
+      }
+    },
+    {
+      "name": "toggle_checkbox",
+      "description": "Arguments for the toggle_checkbox tool\n\n**Behavior**: Toggles Markdown task-list checkboxes by content match — no line numbers. `section` scopes the match to the items directly under a heading path. **Usage**: `{ \"path\": \"TODO.md\", \"pattern\": \"Write docs\", \"state\": \"true\", \"section\": [\"Title\", \"Tasks\"] }`.",
+      "annotations": {
+        "title": "Toggle checkbox",
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "title": "ToggleCheckboxArgs",
+        "description": "Arguments for the toggle_checkbox tool\n\n**Behavior**: Toggles Markdown task-list checkboxes by content match — no line numbers. `section` scopes the match to the items directly under a heading path. **Usage**: `{ \"path\": \"TODO.md\", \"pattern\": \"Write docs\", \"state\": \"true\", \"section\": [\"Title\", \"Tasks\"] }`.",
         "type": "object",
         "required": [
-          "new_name",
-          "old_name",
-          "path"
+          "path",
+          "pattern",
+          "state"
         ],
-        "additionalProperties": false
+        "properties": {
+          "path": {
+            "description": "Path to the Markdown file",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "Pattern to match checkbox content",
+            "type": "string"
+          },
+          "section": {
+            "description": "Heading path the item sits under, outermost first (e.g. `[\"Title\", \"Tasks\"]`). Omit to match anywhere in the file. Always an array here, as on `read_file`, `edit_file` and `search_code`; only `append_to_section` also takes a header string, because there the string names the target (a header, or a Rust/Go struct/function) rather than a scope.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "description": "Desired state: true (checked), false (unchecked), or \"toggle\"",
+            "oneOf": [
+              {
+                "description": "Mark as checked ([x])",
+                "type": "string",
+                "enum": [
+                  "true"
+                ]
+              },
+              {
+                "description": "Mark as unchecked ([ ])",
+                "type": "string",
+                "enum": [
+                  "false"
+                ]
+              },
+              {
+                "description": "Toggle current state",
+                "type": "string",
+                "enum": [
+                  "toggle"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "append_to_section",
+      "description": "Arguments for the append_to_section tool\n\n**Behavior**: Semantic append — \"add this to the Features section\" — no line-number math. Markdown sections are addressed by heading path (`[\"Title\", \"Tasks\"]`) or by header text (`\"## Features\"`). `position: end` lands after the section's own content and before its first subsection; to add inside a subsection, address the subsection by its own path. Rust/Go: structs/functions by name. **Usage**: `{ \"path\": \"README.md\", \"section\": [\"Title\", \"Tasks\"], \"content\": \"- [ ] new\", \"position\": \"end\" }`.",
+      "annotations": {
+        "title": "Append to section",
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "title": "AppendToSectionArgs",
+        "description": "Arguments for the append_to_section tool\n\n**Behavior**: Semantic append — \"add this to the Features section\" — no line-number math. Markdown sections are addressed by heading path (`[\"Title\", \"Tasks\"]`) or by header text (`\"## Features\"`). `position: end` lands after the section's own content and before its first subsection; to add inside a subsection, address the subsection by its own path. Rust/Go: structs/functions by name. **Usage**: `{ \"path\": \"README.md\", \"section\": [\"Title\", \"Tasks\"], \"content\": \"- [ ] new\", \"position\": \"end\" }`.",
+        "type": "object",
+        "required": [
+          "content",
+          "path",
+          "position",
+          "section"
+        ],
+        "properties": {
+          "content": {
+            "description": "Content to append",
+            "type": "string"
+          },
+          "path": {
+            "description": "Path to the file",
+            "type": "string"
+          },
+          "position": {
+            "description": "Where to insert: \"end\", \"start\", \"after_header\" (markdown-specific)",
+            "oneOf": [
+              {
+                "description": "Append to end of section",
+                "type": "string",
+                "enum": [
+                  "end"
+                ]
+              },
+              {
+                "description": "Insert at start of section (after header)",
+                "type": "string",
+                "enum": [
+                  "start"
+                ]
+              },
+              {
+                "description": "For markdown: insert after header line but before content",
+                "type": "string",
+                "enum": [
+                  "after_header"
+                ]
+              }
+            ]
+          },
+          "section": {
+            "description": "Section selector: a heading path (array, outermost first) or a header/struct/function name (string). A JSON-serialized array (`\"[\\\"Title\\\", \\\"Tasks\\\"]\"`) is also accepted as a heading path — some MCP clients stringify array arguments they cannot resolve in the served schema; all three shapes are accepted.",
+            "anyOf": [
+              {
+                "description": "Heading path, outermost first: `[\"Title\", \"Tasks\"]` (Markdown only)",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "description": "Header text (`\"## Features\"` or `\"Features\"`), struct or function name",
+                "type": "string"
+              }
+            ]
+          }
+        }
       }
     },
     {
       "name": "undo",
-      "description": "Arguments for the undo tool\n\n**Behavior**: Reverts the last operation performed in the project scope. **Mechanism**: Reads journal, finds last backup, and restores it. **Safety**: - **Checksum Verification**: Ensures file hasn't been modified externally since the last operation. - **Journaling**: The undo itself is logged as a new operation. **Usage**: Call immediately if a `write_file` or `edit_file` had unintended consequences.",
+      "description": "Arguments for the undo tool\n\n**Behavior**: Reverts the last file operation recorded in this project's journal (`.ivaldi/journal.jsonl` at the project root) and reports what it did: `restored: true` with the path, or `restored: false` with a `reason` — `not_snapshotted` (the file is git-ignored, so no copy was kept and it is left as it is) or `outside_project`. Either way the entry is consumed, so each call steps back exactly one operation. Commands (`run_command`) are journal events, never undone. **Safety**: - **Checksum Verification**: refuses when the file changed since the operation. - **Journaling**: the undo itself is logged as a new operation. **Usage**: Call immediately if a `write_file` or `edit_file` had unintended consequences. Undo only restores files inside the project.",
+      "annotations": {
+        "title": "Undo last operation",
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
       "inputSchema": {
-        "properties": {
-          "path": {
-            "description": "Optional path to anchor project root discovery (default: \".\")",
-            "default": ".",
-            "type": "string"
-          }
-        },
-        "title": "UndoArgs",
-        "description": "Arguments for the undo tool\n\n**Behavior**: Reverts the last operation performed in the project scope. **Mechanism**: Reads journal, finds last backup, and restores it. **Safety**: - **Checksum Verification**: Ensures file hasn't been modified externally since the last operation. - **Journaling**: The undo itself is logged as a new operation. **Usage**: Call immediately if a `write_file` or `edit_file` had unintended consequences.",
-        "type": "object",
         "additionalProperties": false,
+        "title": "UndoArgs",
+        "description": "Arguments for the undo tool\n\n**Behavior**: Reverts the last file operation recorded in this project's journal (`.ivaldi/journal.jsonl` at the project root) and reports what it did: `restored: true` with the path, or `restored: false` with a `reason` — `not_snapshotted` (the file is git-ignored, so no copy was kept and it is left as it is) or `outside_project`. Either way the entry is consumed, so each call steps back exactly one operation. Commands (`run_command`) are journal events, never undone. **Safety**: - **Checksum Verification**: refuses when the file changed since the operation. - **Journaling**: the undo itself is logged as a new operation. **Usage**: Call immediately if a `write_file` or `edit_file` had unintended consequences. Undo only restores files inside the project.",
+        "type": "object",
+        "properties": {},
         "required": []
       }
     },
     {
       "name": "analyze_dir",
-      "description": "Arguments for the analyze_dir tool\n\n**Behavior**: Provides a high-level summary of a directory's structure and contents. **Usage**: Use to quickly understand the layout of a project or a large subdirectory.",
+      "description": "Arguments for the analyze_dir tool\n\n**Behavior**: Provides a high-level summary of a directory's structure and contents. `file_count`, `dir_count`, `total_size_bytes` and `extensions` count what the walk visited within `max_depth` (hidden entries skipped, `.agentignore` honoured) — two calls with different depths count differently, and `tree` (this tool with `with_ast` on) counts the same way. **Usage**: Use to quickly understand the layout of a project or a large subdirectory.",
+      "annotations": {
+        "title": "Analyze directory",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "AnalyzeDirArgs",
+        "description": "Arguments for the analyze_dir tool\n\n**Behavior**: Provides a high-level summary of a directory's structure and contents. `file_count`, `dir_count`, `total_size_bytes` and `extensions` count what the walk visited within `max_depth` (hidden entries skipped, `.agentignore` honoured) — two calls with different depths count differently, and `tree` (this tool with `with_ast` on) counts the same way. **Usage**: Use to quickly understand the layout of a project or a large subdirectory.",
+        "type": "object",
         "properties": {
+          "enable_usages": {
+            "description": "Whether to enable usage/reference detection (vecq with_usages). Default false.",
+            "default": false,
+            "type": "boolean"
+          },
           "max_depth": {
             "description": "Maximum depth (default: 5)",
             "default": 5,
@@ -425,20 +678,38 @@
             "description": "Whether to respect .agentignore (default: true) .agentignore is a signal-to-noise filter, not a security boundary. Agents can bypass it with `respect_agentignore: false`.",
             "default": true,
             "type": "boolean"
+          },
+          "with_ast": {
+            "description": "Whether to annotate each file with AST summary via vecq (default: false for compat).",
+            "default": false,
+            "type": "boolean"
           }
         },
-        "title": "AnalyzeDirArgs",
-        "description": "Arguments for the analyze_dir tool\n\n**Behavior**: Provides a high-level summary of a directory's structure and contents. **Usage**: Use to quickly understand the layout of a project or a large subdirectory.",
-        "type": "object",
-        "additionalProperties": false,
         "required": []
       }
     },
     {
       "name": "analyze_file",
-      "description": "Arguments for the analyze_file tool\n\n**Behavior**: Performs deep analysis of a single file, extracting symbols (functions, classes) and metadata. **Usage**: Use to search the codebase for specific patterns or symbols. Supports friendly and power modes.\n\n**Examples**: ```json // Analyze a Rust file { \"path\": \"src/main.rs\" }\n\n// Analyze a Markdown file (uses vecq AST parsing) { \"path\": \"README.md\" }\n\n// Analyze with content limit { \"path\": \"src/main.rs\", \"limit\": 5000 } ```",
+      "description": "Arguments for the analyze_file tool\n\n**Behavior**: Performs deep analysis of a single file, extracting symbols (functions, classes) and metadata. `todos` counts TODO/FIXME/XXX in the comments vecq attributes to elements (doc comments and the comments between elements); a comment inside a function body is part of that body and is not scanned — `search_text` finds those. Lists are capped at 50 entries (`truncated` names a cut list with its full size; the counts in `ast` are always complete). **Usage**: Use to understand one file's shape before editing it: what it defines, imports and owes documentation.\n\n**Examples**: ```json // Analyze a Rust file { \"path\": \"src/main.rs\" }\n\n// Analyze a Markdown file (uses vecq AST parsing) { \"path\": \"README.md\" }\n\n// Analyze with content limit { \"path\": \"src/main.rs\", \"limit\": 5000 } ```",
+      "annotations": {
+        "title": "Analyze file",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "AnalyzeFileArgs",
+        "description": "Arguments for the analyze_file tool\n\n**Behavior**: Performs deep analysis of a single file, extracting symbols (functions, classes) and metadata. `todos` counts TODO/FIXME/XXX in the comments vecq attributes to elements (doc comments and the comments between elements); a comment inside a function body is part of that body and is not scanned — `search_text` finds those. Lists are capped at 50 entries (`truncated` names a cut list with its full size; the counts in `ast` are always complete). **Usage**: Use to understand one file's shape before editing it: what it defines, imports and owes documentation.\n\n**Examples**: ```json // Analyze a Rust file { \"path\": \"src/main.rs\" }\n\n// Analyze a Markdown file (uses vecq AST parsing) { \"path\": \"README.md\" }\n\n// Analyze with content limit { \"path\": \"src/main.rs\", \"limit\": 5000 } ```",
+        "type": "object",
+        "required": [
+          "path"
+        ],
         "properties": {
+          "enable_usages": {
+            "description": "Whether to enable usage/reference detection (vecq with_usages). Default false.",
+            "default": false,
+            "type": "boolean"
+          },
           "limit": {
             "description": "Maximum content bytes to return (default: 0 = no limit) Cannot exceed IVALDI_MAX_CONTENT if set.",
             "default": 0,
@@ -447,24 +718,139 @@
           },
           "path": {
             "type": "string"
+          },
+          "with_ast": {
+            "description": "Whether to include AST summary in response (not serialized, for compat). Default false.",
+            "default": false,
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "tree",
+      "description": "Annotated directory tree: analyze_dir with `with_ast` on by default. Each file carries an AST summary (functions/structs/imports/todos/complexity) from vecq, or `ast: null` with a reason for unsupported types. The meaningful replacement for `tree -L`.",
+      "annotations": {
+        "title": "Annotated tree",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "title": "AnalyzeDirArgs",
+        "description": "Arguments for the analyze_dir tool\n\n**Behavior**: Provides a high-level summary of a directory's structure and contents. `file_count`, `dir_count`, `total_size_bytes` and `extensions` count what the walk visited within `max_depth` (hidden entries skipped, `.agentignore` honoured) — two calls with different depths count differently, and `tree` (this tool with `with_ast` on) counts the same way. **Usage**: Use to quickly understand the layout of a project or a large subdirectory.",
+        "type": "object",
+        "properties": {
+          "enable_usages": {
+            "description": "Whether to enable usage/reference detection (vecq with_usages). Default false.",
+            "default": false,
+            "type": "boolean"
+          },
+          "max_depth": {
+            "description": "Maximum depth (default: 5)",
+            "default": 5,
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "description": "Path to analyze (default: \".\")",
+            "default": ".",
+            "type": "string"
+          },
+          "respect_agentignore": {
+            "description": "Whether to respect .agentignore (default: true) .agentignore is a signal-to-noise filter, not a security boundary. Agents can bypass it with `respect_agentignore: false`.",
+            "default": true,
+            "type": "boolean"
+          },
+          "with_ast": {
+            "description": "Whether to annotate each file with AST summary via vecq (default: false for compat).",
+            "default": false,
+            "type": "boolean"
           }
         },
-        "title": "AnalyzeFileArgs",
-        "description": "Arguments for the analyze_file tool\n\n**Behavior**: Performs deep analysis of a single file, extracting symbols (functions, classes) and metadata. **Usage**: Use to search the codebase for specific patterns or symbols. Supports friendly and power modes.\n\n**Examples**: ```json // Analyze a Rust file { \"path\": \"src/main.rs\" }\n\n// Analyze a Markdown file (uses vecq AST parsing) { \"path\": \"README.md\" }\n\n// Analyze with content limit { \"path\": \"src/main.rs\", \"limit\": 5000 } ```",
+        "required": []
+      }
+    },
+    {
+      "name": "slice_codebase",
+      "description": "Arguments for the slice_codebase tool\n\n**Behavior**: Projects a directory through one or more \"lenses\" — tree (annotated file tree), structural (flat symbol list), dependency (architecture graph), docs (markdown structure + undocumented pubs), shape (size/language histograms), churn (git hotspots) — from a single walk and a single AST parse per file.\n\n**Safety**: 10MB per-file shield; unsupported files are skipped with a reason, never regex-guessed; `.agentignore` respected by default; results capped by `limit`/`offset` and `IVALDI_MAX_CONTENT`.\n\n**Usage**: Start with `lenses: [\"tree\"]` to understand a directory, add `\"structural\"` or `\"docs\"` to drill into symbols and documentation debt.\n\n**Examples**: ```json // Annotated tree of the current project { \"path\": \".\", \"lenses\": [\"tree\"] }\n\n// Symbols + doc debt, first 50 { \"path\": \"src\", \"lenses\": [\"structural\", \"docs\"], \"limit\": 50 } ```",
+      "annotations": {
+        "title": "Slice codebase (lenses)",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "title": "SliceCodebaseArgs",
+        "description": "Arguments for the slice_codebase tool\n\n**Behavior**: Projects a directory through one or more \"lenses\" — tree (annotated file tree), structural (flat symbol list), dependency (architecture graph), docs (markdown structure + undocumented pubs), shape (size/language histograms), churn (git hotspots) — from a single walk and a single AST parse per file.\n\n**Safety**: 10MB per-file shield; unsupported files are skipped with a reason, never regex-guessed; `.agentignore` respected by default; results capped by `limit`/`offset` and `IVALDI_MAX_CONTENT`.\n\n**Usage**: Start with `lenses: [\"tree\"]` to understand a directory, add `\"structural\"` or `\"docs\"` to drill into symbols and documentation debt.\n\n**Examples**: ```json // Annotated tree of the current project { \"path\": \".\", \"lenses\": [\"tree\"] }\n\n// Symbols + doc debt, first 50 { \"path\": \"src\", \"lenses\": [\"structural\", \"docs\"], \"limit\": 50 } ```",
         "type": "object",
-        "required": [
-          "path"
-        ],
-        "additionalProperties": false
+        "properties": {
+          "depth": {
+            "description": "Maximum walk depth (default: 5)",
+            "default": 5,
+            "type": "integer",
+            "minimum": 0
+          },
+          "enable_usages": {
+            "description": "Whether to enable usage/reference detection (vecq with_usages). Default false.",
+            "default": false,
+            "type": "boolean"
+          },
+          "lenses": {
+            "description": "Lenses to project: \"tree\", \"structural\", \"dependency\", \"docs\", \"shape\", \"churn\"",
+            "default": [
+              "tree"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "description": "Maximum results per list-valued lens — structural, docs, shape's `largest`, churn (default: 0 = no limit; capped by IVALDI_MAX_CONTENT). The tree lens is one complete tree and is never cut: a `limit` with `tree` is reported in an advisory, not applied.",
+            "default": 0,
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "description": "Skip N results per list-valued lens (for pagination); not applied to the tree lens.",
+            "default": 0,
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "description": "Path to slice (default: \".\")",
+            "default": ".",
+            "type": "string"
+          },
+          "respect_agentignore": {
+            "description": "Whether to respect .agentignore (default: true). A signal-to-noise filter, not a security boundary.",
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": []
       }
     },
     {
       "name": "search_code",
-      "description": "Arguments for the search_code tool\n\n**Behavior**: Executes AST-aware structural queries (jq-style) against code files.\n\n**Modes**: - **Friendly Mode**: Use `category` (e.g., \"functions\") and `name_pattern` (regex) to find elements without writing jq. - **Power Mode**: Use `query` (jq) for high-precision extraction of specific code elements.\n\n**Safety**: - Max depth: 5 by default. - Respects `.agentignore` (signal-to-noise filter). `.gitignore` is opt-in.\n\n**Usage**: Use to locate function definitions, class structures, or specific imports across a project without reading every file.\n\n**Examples (Code)**: ``` // Find all functions named \"test_\" { \"category\": \"functions\", \"name_pattern\": \"test_.*\" }\n\n// Find public structs { \"query\": \".structs[] | select(.visibility == \\\"pub\\\")\" } ```\n\n**Examples (Markdown)**: ``` // Find all level-2 headers { \"category\": \"headers\" }\n\n// Find unchecked checkboxes { \"category\": \"list_items\", \"name_pattern\": \".*TODO.*\" }\n\n// Power query for code blocks { \"query\": \".code_blocks[] | select(.language? == \\\"rust\\\")\" } ```",
+      "description": "Arguments for the search_code tool\n\n**Behavior**: Executes AST-aware structural queries (jq-style) against code files.\n\n**Modes**: - **Friendly Mode**: Use `category` (e.g., \"functions\") and `name_pattern` (regex) to find elements without writing jq. - **Power Mode**: Use `query` (jq) for high-precision extraction. The query runs against each file's AST (`.functions[]`, `.structs[]`, …; element attributes live under `.attributes`, e.g. `.attributes.visibility`). A file with none of the selected elements is skipped and counted in an advisory; `.structs[]?` makes a selector optional.\n\n**Safety**: - Max depth: 5 by default. - Respects `.agentignore` (signal-to-noise filter). `.gitignore` only with `enable_gitignore: true`.\n\n**Usage**: Use to locate function definitions, class structures, or specific imports across a project without reading every file.\n\n**Examples (Code)**: ```json // Find all functions named \"test_\" { \"category\": \"functions\", \"name_pattern\": \"test_.*\" }\n\n// Find public structs { \"query\": \".structs[] | select(.attributes.visibility == \\\"pub\\\")\" } ```\n\n**Examples (Markdown)**: ```json // Find all level-2 headers { \"category\": \"headers\" }\n\n// Find unchecked checkboxes { \"category\": \"list_items\", \"name_pattern\": \".*TODO.*\" }\n\n// Power query for code blocks { \"query\": \".code_blocks[] | select(.language? == \\\"rust\\\")\" } ```",
+      "annotations": {
+        "title": "Search code (AST)",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "SearchCodeArgs",
+        "description": "Arguments for the search_code tool\n\n**Behavior**: Executes AST-aware structural queries (jq-style) against code files.\n\n**Modes**: - **Friendly Mode**: Use `category` (e.g., \"functions\") and `name_pattern` (regex) to find elements without writing jq. - **Power Mode**: Use `query` (jq) for high-precision extraction. The query runs against each file's AST (`.functions[]`, `.structs[]`, …; element attributes live under `.attributes`, e.g. `.attributes.visibility`). A file with none of the selected elements is skipped and counted in an advisory; `.structs[]?` makes a selector optional.\n\n**Safety**: - Max depth: 5 by default. - Respects `.agentignore` (signal-to-noise filter). `.gitignore` only with `enable_gitignore: true`.\n\n**Usage**: Use to locate function definitions, class structures, or specific imports across a project without reading every file.\n\n**Examples (Code)**: ```json // Find all functions named \"test_\" { \"category\": \"functions\", \"name_pattern\": \"test_.*\" }\n\n// Find public structs { \"query\": \".structs[] | select(.attributes.visibility == \\\"pub\\\")\" } ```\n\n**Examples (Markdown)**: ```json // Find all level-2 headers { \"category\": \"headers\" }\n\n// Find unchecked checkboxes { \"category\": \"list_items\", \"name_pattern\": \".*TODO.*\" }\n\n// Power query for code blocks { \"query\": \".code_blocks[] | select(.language? == \\\"rust\\\")\" } ```",
+        "type": "object",
+        "required": [
+          "path"
+        ],
         "properties": {
           "category": {
-            "description": "Friendly Mode: Category to search (code: \"functions\", \"classes\", \"structs\", \"imports\", \"comments\") or (markdown: \"headers\", \"list_items\", \"tables\", \"code_blocks\", \"paragraphs\", \"links\", \"images\")",
+            "description": "Friendly Mode: Category to search. Code: \"functions\", \"classes\", \"structs\", \"enums\", \"traits\", \"implementations\", \"interfaces\", \"namespaces\", \"imports\", \"variables\", \"module\", \"blocks\". Data: \"pairs\", \"objects\" (JSON), \"tables\", \"entries\" (TOML/YAML). Markdown: \"headers\", \"list_items\", \"lists\", \"code_blocks\", \"paragraphs\", \"links\", \"images\". There is no \"comments\" category: comments are trivia owned by elements, not elements.",
             "type": "string"
           },
           "depth": {
@@ -472,6 +858,11 @@
             "default": 5,
             "type": "integer",
             "minimum": 0
+          },
+          "enable_gitignore": {
+            "description": "Whether to evaluate and restrict based on .gitignore (default: false)",
+            "default": false,
+            "type": "boolean"
           },
           "language": {
             "description": "Optional language override (e.g., \"rust\", \"python\") Only applies when searching a single file.",
@@ -502,38 +893,168 @@
             "type": "string"
           },
           "query": {
-            "description": "AST Query (jq-style) (e.g., .functions[], .classes[], .structs[], .imports[], .comments[]). If provided, this takes precedence (Power Mode). If omitted, use `category` and `name_pattern` (Friendly Mode).",
+            "description": "AST Query (jq-style) (e.g., .functions[], .classes[], .structs[], .imports[], .variables[], .module.calls[]). If provided, this takes precedence (Power Mode). If omitted, use `category` and `name_pattern` (Friendly Mode).",
             "type": "string"
           },
           "respect_agentignore": {
             "description": "Whether to respect .agentignore (default: true) .agentignore is a signal-to-noise filter, not a security boundary. Agents can bypass it with `respect_agentignore: false`.",
             "default": true,
             "type": "boolean"
+          },
+          "section": {
+            "description": "Markdown only: keep results that sit directly under this heading path, outermost first (e.g. `[\"Title\", \"Tasks\"]`). Elements of other file types never match.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
-        },
-        "title": "SearchCodeArgs",
-        "description": "Arguments for the search_code tool\n\n**Behavior**: Executes AST-aware structural queries (jq-style) against code files.\n\n**Modes**: - **Friendly Mode**: Use `category` (e.g., \"functions\") and `name_pattern` (regex) to find elements without writing jq. - **Power Mode**: Use `query` (jq) for high-precision extraction of specific code elements.\n\n**Safety**: - Max depth: 5 by default. - Respects `.agentignore` (signal-to-noise filter). `.gitignore` is opt-in.\n\n**Usage**: Use to locate function definitions, class structures, or specific imports across a project without reading every file.\n\n**Examples (Code)**: ``` // Find all functions named \"test_\" { \"category\": \"functions\", \"name_pattern\": \"test_.*\" }\n\n// Find public structs { \"query\": \".structs[] | select(.visibility == \\\"pub\\\")\" } ```\n\n**Examples (Markdown)**: ``` // Find all level-2 headers { \"category\": \"headers\" }\n\n// Find unchecked checkboxes { \"category\": \"list_items\", \"name_pattern\": \".*TODO.*\" }\n\n// Power query for code blocks { \"query\": \".code_blocks[] | select(.language? == \\\"rust\\\")\" } ```",
+        }
+      }
+    },
+    {
+      "name": "search_text",
+      "description": "Arguments for the search_text tool\n\n**Behavior**: Regex search over the text of every file under `path` (or one file), grouped by file, each match with its 1-indexed line and a numbered context window. Walks like the other directory tools: `.agentignore` respected by default, hidden entries skipped, files over 10 MB and binary files skipped and counted — so a search never dumps build output, vendored code or lockfiles on you.\n\n**Usage**: Use instead of `run_command grep`. For symbols prefer `trace_symbol` (calls/imports) or `search_code` (elements); use this for literal strings, error messages, config keys, comments.\n\n**Example**: `{ \"path\": \"src\", \"pattern\": \"TODO\\\\(\", \"context_lines\": 1 }`",
+      "annotations": {
+        "title": "Search text (grep, .agentignore-aware)",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "title": "SearchTextArgs",
+        "description": "Arguments for the search_text tool\n\n**Behavior**: Regex search over the text of every file under `path` (or one file), grouped by file, each match with its 1-indexed line and a numbered context window. Walks like the other directory tools: `.agentignore` respected by default, hidden entries skipped, files over 10 MB and binary files skipped and counted — so a search never dumps build output, vendored code or lockfiles on you.\n\n**Usage**: Use instead of `run_command grep`. For symbols prefer `trace_symbol` (calls/imports) or `search_code` (elements); use this for literal strings, error messages, config keys, comments.\n\n**Example**: `{ \"path\": \"src\", \"pattern\": \"TODO\\\\(\", \"context_lines\": 1 }`",
         "type": "object",
         "required": [
-          "path"
+          "pattern"
         ],
-        "additionalProperties": false
+        "properties": {
+          "context_lines": {
+            "description": "Lines of context around each match (default: 2)",
+            "default": 2,
+            "type": "integer",
+            "minimum": 0
+          },
+          "depth": {
+            "description": "Maximum walk depth (default: 5)",
+            "default": 5,
+            "type": "integer",
+            "minimum": 0
+          },
+          "glob": {
+            "description": "Optional glob to restrict files by name (e.g. \"*.rs\")",
+            "type": "string"
+          },
+          "ignore_case": {
+            "description": "Case-insensitive match (default: false)",
+            "default": false,
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Maximum matches to return (default: 0 = no limit; capped by IVALDI_MAX_CONTENT)",
+            "default": 0,
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "description": "Skip N matches (pagination)",
+            "default": 0,
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "description": "File or directory to search (default: \".\")",
+            "default": ".",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "Regex (Rust syntax); matched per line. Escape literal metacharacters.",
+            "type": "string"
+          },
+          "respect_agentignore": {
+            "description": "Whether to respect .agentignore (default: true). A signal-to-noise filter, not a security boundary.",
+            "default": true,
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "trace_symbol",
+      "description": "Arguments for the trace_symbol tool\n\n**Behavior**: Follows a symbol across a file or directory: where it is defined, every call site and import (grouped by file, each with its enclosing scope and the call text), what the definition itself calls, and — with `hops: 2` — the callers of its callers. Name-based (vecq has no type information): `x.alpha()` counts as a use of `alpha` whatever `x` is; the crumbtrail tells you which one.\n\n**Safety**: one walk, one parse per file; `.agentignore` respected by default; 10 MB per-file shield; results capped by `limit`/`offset` and `IVALDI_MAX_CONTENT`; advisory reports `Scanned N files, M references`.\n\n**Usage**: After `read_file --query` shows a function's `calls`, trace one of them here instead of grepping. Then `edit_file --query` the definition and the call sites it lists.\n\n**Example**: `{ \"path\": \"src\", \"name\": \"connect\" }`",
+      "annotations": {
+        "title": "Trace symbol across files",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "title": "TraceSymbolArgs",
+        "description": "Arguments for the trace_symbol tool\n\n**Behavior**: Follows a symbol across a file or directory: where it is defined, every call site and import (grouped by file, each with its enclosing scope and the call text), what the definition itself calls, and — with `hops: 2` — the callers of its callers. Name-based (vecq has no type information): `x.alpha()` counts as a use of `alpha` whatever `x` is; the crumbtrail tells you which one.\n\n**Safety**: one walk, one parse per file; `.agentignore` respected by default; 10 MB per-file shield; results capped by `limit`/`offset` and `IVALDI_MAX_CONTENT`; advisory reports `Scanned N files, M references`.\n\n**Usage**: After `read_file --query` shows a function's `calls`, trace one of them here instead of grepping. Then `edit_file --query` the definition and the call sites it lists.\n\n**Example**: `{ \"path\": \"src\", \"name\": \"connect\" }`",
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "depth": {
+            "description": "Maximum walk depth (default: 5)",
+            "default": 5,
+            "type": "integer",
+            "minimum": 0
+          },
+          "hops": {
+            "description": "1 = definition + references + callees; 2 = also the callers of each caller (default: 1)",
+            "default": 1,
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "description": "Maximum references to return (default: 0 = no limit; capped by IVALDI_MAX_CONTENT)",
+            "default": 0,
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "description": "The symbol: a bare name (`alpha`) or a dotted path (`sqlite3.connect`)",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Skip N references (pagination)",
+            "default": 0,
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "description": "File or directory to search (default: \".\")",
+            "default": ".",
+            "type": "string"
+          },
+          "respect_agentignore": {
+            "description": "Whether to respect .agentignore (default: true)",
+            "default": true,
+            "type": "boolean"
+          }
+        }
       }
     },
     {
       "name": "git_read",
-      "description": "Arguments for the git_read tool\n\n**Behavior**: Provides read-only access to Git history. Supports blame, log, diff, and search operations.\n\n**Actions**: - `blame`: Identifies who changed which lines in a file. - `log`: Lists commit history, optionally filtered by path or time. - `diff`: Returns the changes between branches, tags, or commits. - `search`: Searches commit messages or content using regex. - `raw`: Executes arbitrary git commands (use with caution).\n\n**Safety**: Read-only. Does not modify the repository state.\n\n**Usage**: Use to understand the evolution of code, find when a bug was introduced, or compare implementations across versions.",
+      "description": "Arguments for the git_read tool\n\n**Behavior**: Read-only access to the project's git history through Ivaldi's own git methods (never a shell). One `action` per call; the other fields are that action's arguments.\n\n**Actions and their arguments**: - `blame` — `path` (required), `lines` (optional `[from, to]`). - `log` — `path` (optional pathspec filter), `limit` (default 50), `since` (optional: `1w`, `1d`, or an ISO timestamp). - `diff` — `from` (required: branch, tag or commit), `to` (default `HEAD`), `path` (optional), `stat_only` (default false). - `search` — `query` (required regex over commit messages), `path` (optional), `limit` (default 50). - `raw` — `args` (required): one read-only git subcommand run in the project repository: `blame`, `cat-file`, `count-objects`, `describe`, `diff`, `for-each-ref`, `grep`, `log`, `ls-files`, `ls-tree`, `merge-base`, `name-rev`, `rev-list`, `rev-parse`, `shortlog`, `show`, `show-ref`, `status`. `args` starts with the subcommand; global options (`-C`, `-c`, `--git-dir`, …) and options that write files or run programs (`--output`, `-O`, `--ext-diff`, `--textconv`, `--filters`, `--exec…`, including abbreviations) are refused before anything runs.\n\nA field another action needs is refused as `invalid_arg` naming the action and the field; the schema lists only `action` as required because the requirement depends on the action.\n\n**Safety**: Read-only. Does not modify the repository state; `raw` refuses anything that could.\n\n**Usage**: Use to understand the evolution of code, find when a bug was introduced, or compare implementations across versions.",
+      "annotations": {
+        "title": "Git read",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
         "additionalProperties": false,
         "title": "GitReadArgs",
-        "description": "Arguments for the git_read tool\n\n**Behavior**: Provides read-only access to Git history. Supports blame, log, diff, and search operations.\n\n**Actions**: - `blame`: Identifies who changed which lines in a file. - `log`: Lists commit history, optionally filtered by path or time. - `diff`: Returns the changes between branches, tags, or commits. - `search`: Searches commit messages or content using regex. - `raw`: Executes arbitrary git commands (use with caution).\n\n**Safety**: Read-only. Does not modify the repository state.\n\n**Usage**: Use to understand the evolution of code, find when a bug was introduced, or compare implementations across versions.",
+        "description": "Arguments for the git_read tool\n\n**Behavior**: Read-only access to the project's git history through Ivaldi's own git methods (never a shell). One `action` per call; the other fields are that action's arguments.\n\n**Actions and their arguments**: - `blame` — `path` (required), `lines` (optional `[from, to]`). - `log` — `path` (optional pathspec filter), `limit` (default 50), `since` (optional: `1w`, `1d`, or an ISO timestamp). - `diff` — `from` (required: branch, tag or commit), `to` (default `HEAD`), `path` (optional), `stat_only` (default false). - `search` — `query` (required regex over commit messages), `path` (optional), `limit` (default 50). - `raw` — `args` (required): one read-only git subcommand run in the project repository: `blame`, `cat-file`, `count-objects`, `describe`, `diff`, `for-each-ref`, `grep`, `log`, `ls-files`, `ls-tree`, `merge-base`, `name-rev`, `rev-list`, `rev-parse`, `shortlog`, `show`, `show-ref`, `status`. `args` starts with the subcommand; global options (`-C`, `-c`, `--git-dir`, …) and options that write files or run programs (`--output`, `-O`, `--ext-diff`, `--textconv`, `--filters`, `--exec…`, including abbreviations) are refused before anything runs.\n\nA field another action needs is refused as `invalid_arg` naming the action and the field; the schema lists only `action` as required because the requirement depends on the action.\n\n**Safety**: Read-only. Does not modify the repository state; `raw` refuses anything that could.\n\n**Usage**: Use to understand the evolution of code, find when a bug was introduced, or compare implementations across versions.",
         "type": "object",
+        "required": [
+          "action"
+        ],
         "properties": {
-          "project_root": {
-            "description": "Optional: Override project root for git operations. If omitted, uses session's project_root from MCP initialize.",
-            "type": "string"
-          },
           "action": {
+            "description": "Which read to perform.",
             "type": "string",
             "enum": [
               "blame",
@@ -541,11 +1062,26 @@
               "diff",
               "search",
               "raw"
-            ],
-            "description": "The action to perform"
+            ]
+          },
+          "args": {
+            "description": "`raw`: the git subcommand and its arguments (required for `raw`).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from": {
+            "description": "`diff`: the base — a branch, tag or commit (required for `diff`).",
+            "type": "string"
+          },
+          "limit": {
+            "description": "`log`/`search`: maximum entries (default 50).",
+            "type": "integer",
+            "minimum": 0
           },
           "lines": {
-            "default": null,
+            "description": "`blame`: optional `[from, to]` line range (1-indexed, inclusive).",
             "type": "array",
             "items": {
               "type": "integer",
@@ -553,75 +1089,66 @@
             }
           },
           "path": {
+            "description": "`blame`: the file (required). `log`/`diff`/`search`: an optional pathspec filter. Relative paths resolve against `./` like every other tool path; the result is made repository-relative for git.",
             "type": "string"
           },
-          "limit": {
-            "default": 50,
-            "type": "integer",
-            "minimum": 0
-          },
-          "since": {
-            "type": "string"
-          },
-          "from": {
-            "type": "string"
-          },
-          "stat_only": {
-            "default": false,
-            "type": "boolean"
-          },
-          "to": {
-            "default": "HEAD",
+          "project_root": {
+            "description": "Optional: Override project root for git operations. If omitted, uses session's project_root from MCP initialize.",
             "type": "string"
           },
           "query": {
+            "description": "`search`: regex over commit messages (required for `search`).",
             "type": "string"
           },
-          "args": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
+          "since": {
+            "description": "`log`: only commits after this point — `1w`, `1d`, or an ISO timestamp.",
+            "type": "string"
+          },
+          "stat_only": {
+            "description": "`diff`: return the stat summary only (default false).",
+            "type": "boolean"
+          },
+          "to": {
+            "description": "`diff`: the target (default `HEAD`).",
+            "type": "string"
           }
-        },
-        "required": [
-          "action"
-        ]
+        }
       }
     },
     {
       "name": "read_syslogs",
       "description": "Arguments for the read_syslogs tool",
+      "annotations": {
+        "title": "Read system logs",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
-        "definitions": {
-          "LogLevel": {
-            "description": "Log levels for filtering",
-            "type": "string",
-            "enum": [
-              "debug",
-              "info",
-              "notice",
-              "warning",
-              "error",
-              "critical",
-              "alert",
-              "emergency"
-            ]
-          }
-        },
+        "additionalProperties": false,
         "title": "ReadSyslogsArgs",
         "description": "Arguments for the read_syslogs tool",
         "type": "object",
         "properties": {
           "boot": {
-            "description": "Boot to query (e.g. \"current\", \"previous\")",
+            "description": "Only entries from one boot: \"current\", \"previous\", or a 32-hex-digit boot ID (`journalctl --list-boots`). Anything else is refused.",
             "type": "string"
           },
           "level": {
             "description": "Minimum log level to include",
             "anyOf": [
               {
-                "$ref": "#/definitions/LogLevel"
+                "description": "Log levels for filtering",
+                "type": "string",
+                "enum": [
+                  "debug",
+                  "info",
+                  "notice",
+                  "warning",
+                  "error",
+                  "critical",
+                  "alert",
+                  "emergency"
+                ]
               },
               {
                 "type": "null"
@@ -643,50 +1170,59 @@
             "type": "string"
           },
           "since": {
-            "description": "Time window to query (e.g. \"10m\", \"1h\", \"1d\" or ISO timestamp)",
+            "description": "Only entries at or after this point: a duration back from now (`90s`, `10m`, `2h`, `3d`) or an RFC 3339 timestamp. Anything else is refused.",
             "type": "string"
           }
         },
-        "additionalProperties": false,
         "required": []
       }
     },
     {
       "name": "session_init",
-      "description": "Arguments for the session_init tool\n\n**Behavior**: Initializes a new session or switches to an existing one. Creates a dedicated state directory. **Usage**: Call this when starting a new high-level task or moving to a different project area.",
+      "description": "Arguments for the session_init tool\n\n**Behavior**: Names the current work and persists it in this project's `.ivaldi/session.toml`, or reattaches a named session. Optionally moves `./` (the base for relative paths) to another directory inside the root. **Usage**: Call this to keep labels/tags/diff mode across restarts, or to work from a subdirectory. Without it, `./` is where the client was opened.",
+      "annotations": {
+        "title": "Session: init",
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "SessionInitArgs",
+        "description": "Arguments for the session_init tool\n\n**Behavior**: Names the current work and persists it in this project's `.ivaldi/session.toml`, or reattaches a named session. Optionally moves `./` (the base for relative paths) to another directory inside the root. **Usage**: Call this to keep labels/tags/diff mode across restarts, or to work from a subdirectory. Without it, `./` is where the client was opened.",
+        "type": "object",
+        "required": [
+          "id"
+        ],
         "properties": {
           "auto_create": {
             "description": "Whether to create a new session if it doesn't exist. Default: true.",
             "default": true,
             "type": "boolean"
           },
+          "cwd": {
+            "description": "Optional new `./` for relative paths. Must be inside the root (IVALDI_ROOT, else the project root). Omit to keep the current `./` (a reattached session keeps the `./` it was given).",
+            "type": "string"
+          },
           "id": {
             "description": "Unique identifier",
             "type": "string"
-          },
-          "root": {
-            "description": "Optional root directory. Defaults to CWD if not provided.",
-            "type": "string"
           }
-        },
-        "title": "SessionInitArgs",
-        "description": "Arguments for the session_init tool\n\n**Behavior**: Initializes a new session or switches to an existing one. Creates a dedicated state directory. **Usage**: Call this when starting a new high-level task or moving to a different project area.",
-        "type": "object",
-        "required": [
-          "id"
-        ],
-        "additionalProperties": false
+        }
       }
     },
     {
       "name": "session_list",
-      "description": "Arguments for the session_list tool\n\n**Behavior**: Lists all active and archived sessions. **Usage**: Use to discover previous work contexts or resume an existing session.",
+      "description": "Arguments for the session_list tool\n\n**Behavior**: Lists this project's named sessions (from `.ivaldi/session.toml`). Unnamed sessions are in-memory only and never listed. **Usage**: Use to discover previous work contexts or resume an existing session.",
+      "annotations": {
+        "title": "Session: list",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
-        "type": "object",
-        "title": "SessionListArgs",
-        "description": "Arguments for the session_list tool\n\n**Behavior**: Lists all active and archived sessions. **Usage**: Use to discover previous work contexts or resume an existing session.",
         "additionalProperties": false,
+        "title": "SessionListArgs",
+        "description": "Arguments for the session_list tool\n\n**Behavior**: Lists this project's named sessions (from `.ivaldi/session.toml`). Unnamed sessions are in-memory only and never listed. **Usage**: Use to discover previous work contexts or resume an existing session.",
+        "type": "object",
         "properties": {},
         "required": []
       }
@@ -694,24 +1230,38 @@
     {
       "name": "session_get",
       "description": "Arguments for `session_get`\n\n**Behavior**: Retrieves details for a specific session or the current one. **Returns**: Metadata, active headers, and stats. **Usage**: Use to verify current context or inspect another session's state.",
+      "annotations": {
+        "title": "Session: get",
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "SessionGetArgs",
+        "description": "Arguments for `session_get`\n\n**Behavior**: Retrieves details for a specific session or the current one. **Returns**: Metadata, active headers, and stats. **Usage**: Use to verify current context or inspect another session's state.",
+        "type": "object",
         "properties": {
           "id": {
             "description": "Optional ID. If omitted, returns current session.",
             "type": "string"
           }
         },
-        "title": "SessionGetArgs",
-        "description": "Arguments for `session_get`\n\n**Behavior**: Retrieves details for a specific session or the current one. **Returns**: Metadata, active headers, and stats. **Usage**: Use to verify current context or inspect another session's state.",
-        "type": "object",
-        "additionalProperties": false,
         "required": []
       }
     },
     {
       "name": "session_update",
       "description": "Arguments for the session_update tool\n\n**Behavior**: Updates metadata for the current session. **Usage**: Use to add tags, change labels, or update status during a task.",
+      "annotations": {
+        "title": "Session: update",
+        "readOnlyHint": false,
+        "destructiveHint": false
+      },
       "inputSchema": {
+        "additionalProperties": false,
+        "title": "SessionUpdateArgs",
+        "description": "Arguments for the session_update tool\n\n**Behavior**: Updates metadata for the current session. **Usage**: Use to add tags, change labels, or update status during a task.",
+        "type": "object",
         "properties": {
           "add_tags": {
             "description": "Tags to ADD to the session",
@@ -719,6 +1269,40 @@
             "items": {
               "type": "string"
             }
+          },
+          "diffs": {
+            "description": "Agent-visible edit-diff mode: \"always\" | \"heuristic\" (default) | \"never\". The human/UI copy of the diff is always emitted regardless.",
+            "anyOf": [
+              {
+                "description": "When the AGENT sees edit diffs. The human/UI always sees them (`ui_diffs`, MCP audience \"user\"); this controls the agent-addressed copy.",
+                "oneOf": [
+                  {
+                    "description": "Diff advisory on every real edit",
+                    "type": "string",
+                    "enum": [
+                      "always"
+                    ]
+                  },
+                  {
+                    "description": "Diff advisory only when a heuristic changed something the agent didn't author (indentation healing, anchor trimming, …) — the default: a deviation from the request is the duplicated-code early warning.",
+                    "type": "string",
+                    "enum": [
+                      "heuristic"
+                    ]
+                  },
+                  {
+                    "description": "No agent-addressed diffs (UI copy still emitted)",
+                    "type": "string",
+                    "enum": [
+                      "never"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "label": {
             "description": "New human-readable label",
@@ -732,10 +1316,6 @@
             }
           }
         },
-        "title": "SessionUpdateArgs",
-        "description": "Arguments for the session_update tool\n\n**Behavior**: Updates metadata for the current session. **Usage**: Use to add tags, change labels, or update status during a task.",
-        "type": "object",
-        "additionalProperties": false,
         "required": []
       }
     }

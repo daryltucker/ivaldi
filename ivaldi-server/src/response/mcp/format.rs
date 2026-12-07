@@ -5,7 +5,7 @@
 //! This module implements pure MCP JSON-RPC response formatting.
 //! It reproduces the exact logic from working commit 75267869cddfd85040bc62ac728200fc7d335819.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use ivaldi_core::IvaldiResponse;
 
@@ -16,7 +16,7 @@ pub fn format_tool_response(response: IvaldiResponse<Value>) -> Value {
     // 0. Fast-path for protocol responses (initialize, tools/list)
     if let Some(content) = &response.content {
         if content.get("protocolVersion").is_some()
-            || (content.get("tools").is_some() && content.get("tools").unwrap().is_array())
+            || (content.get("tools").is_some_and(|t| t.is_array()))
         {
             return content.clone();
         }
@@ -72,10 +72,10 @@ pub fn format_tool_response(response: IvaldiResponse<Value>) -> Value {
 
     // 2. Add Advisories
     for adv in response.advisory {
-        let text = if adv.content.is_string() {
-            adv.content.as_str().unwrap().to_string()
-        } else {
-            serde_json::to_string_pretty(&adv.content).unwrap_or_else(|_| adv.content.to_string())
+        let text = match adv.content.as_str() {
+            Some(s) => s.to_string(),
+            None => serde_json::to_string_pretty(&adv.content)
+                .unwrap_or_else(|_| adv.content.to_string()),
         };
 
         use ivaldi_core::advisory::AdvisoryLevel;
@@ -96,12 +96,22 @@ pub fn format_tool_response(response: IvaldiResponse<Value>) -> Value {
         "content": content_items
     });
 
-    // Add structured error for machine-reading if present
+    // Add structured error for machine-reading if present. `hint` and
+    // `context` ride along when set: the policy gate's
+    // `{"policy":"cedar-denied"}` context is what the docs promise, and it
+    // used to be built and then dropped here.
     if let Some(err) = response.error {
-        result["error"] = json!({
+        let mut error = json!({
             "code": err.code,
             "message": err.message
         });
+        if let Some(hint) = err.hint {
+            error["hint"] = json!(hint);
+        }
+        if let Some(context) = err.context {
+            error["context"] = context;
+        }
+        result["error"] = error;
     }
 
     result
@@ -122,7 +132,7 @@ pub fn format_success_content(content: Value) -> Value {
     }
 
     // Check if this is a tools/list response (has tools array)
-    if content.get("tools").is_some() && content.get("tools").unwrap().is_array() {
+    if content.get("tools").is_some_and(|t| t.is_array()) {
         return content;
     }
 

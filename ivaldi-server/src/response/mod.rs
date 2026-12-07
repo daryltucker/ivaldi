@@ -20,7 +20,7 @@
 //!
 //! ```rust,ignore
 //! let registry = response::get_registry();
-//! let formatter = registry.get_formatter("mcp").unwrap();
+//! let formatter = registry.get_formatter("mcp").expect("mcp formatter is registered");
 //! let response = formatter.format_success(ivaldi_response)?;
 //! ```
 

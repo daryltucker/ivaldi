@@ -4,6 +4,14 @@ import subprocess
 import sys
 import os
 
+# Files allowed below the 50% floor, each with the WHY. Adding an entry is a
+# reviewed decision, not an escape hatch (never reconfigure a check to dodge
+# the work).
+LOW_COVERAGE_ALLOWLIST = {
+    "ivaldi-core/src/observe/syslogs.rs":
+        "journald-dependent branches: coverage varies with the live system journal; smoke+filter+error paths are tested",
+}
+
 def main():
     print("🚀 Running Coverage Enforcement...")
     
@@ -26,6 +34,7 @@ def main():
     # data['data'][0]['files'] usually contains the file info
     
     files_with_zero_coverage = []
+    files_below_floor = []
     total_coverage = 0
     file_count = 0
 
@@ -56,13 +65,23 @@ def main():
                 files_with_zero_coverage.append((filename, percent))
                 print(f"❌ {filename}: {percent}% (ZERO COVERAGE)")
             elif percent < 50:
-                print(f"⚠️ {filename}: {percent}% (Low coverage)")
+                allowed = next((r for k, r in LOW_COVERAGE_ALLOWLIST.items() if filename.endswith(k)), None)
+                if allowed:
+                    print(f"⚠️ {filename}: {percent:.1f}% (Low — allowlisted: {allowed})")
+                else:
+                    files_below_floor.append((filename, percent))
+                    print(f"❌ {filename}: {percent:.1f}% (below 50% floor)")
             else:
                 pass # print(f"✅ {filename}: {percent}%")
 
-    if files_with_zero_coverage:
-        print(f"\n🛑 FAILURE: {len(files_with_zero_coverage)} files have 0% coverage.")
-        print("All source files must have at least one test covering them.")
+    if files_with_zero_coverage or files_below_floor:
+        if files_with_zero_coverage:
+            print(f"\n🛑 FAILURE: {len(files_with_zero_coverage)} files have 0% coverage.")
+            print("All source files must have at least one test covering them.")
+        if files_below_floor:
+            print(f"\n🛑 FAILURE: {len(files_below_floor)} files below the 50% floor.")
+            print("Raise coverage or, if genuinely environment-bound, add a")
+            print("REASONED entry to LOW_COVERAGE_ALLOWLIST (operator-reviewed).")
         sys.exit(1)
     
     if file_count > 0:

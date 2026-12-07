@@ -14,21 +14,22 @@
 
 use std::path::PathBuf;
 // use std::fs;
-use crate::{IvaldiResponse, AdvisoryMessage, util}; 
-use std::time::SystemTime;
+use crate::{AdvisoryMessage, IvaldiResponse, util};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 
 /// Arguments for the list_dir tool
-/// 
+///
 /// **Behavior**: Lists directory contents with metadata (type, size).
-/// 
+///
 /// **Safety**:
 /// - Non-recursive. Use `find_files` for deep search.
 /// - Caps output at 1000 items (heuristic safety).
-/// 
+///
 /// **Usage**: Use to map out local structure, check file existence, or inspect file sizes and modification times in a single directory.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ListDirArgs {
     /// Directory path to list (default: ".")
     #[serde(default = "default_list_path")]
@@ -53,11 +54,21 @@ pub struct ListDirArgs {
     pub enable_gitignore: bool,
 }
 
-fn default_list_path() -> PathBuf { PathBuf::from(".") }
-fn default_list_sort() -> bool { true }
-fn default_list_hidden() -> bool { false }
-fn default_true() -> bool { true }
-fn default_false() -> bool { false }
+fn default_list_path() -> PathBuf {
+    PathBuf::from(".")
+}
+fn default_list_sort() -> bool {
+    true
+}
+fn default_list_hidden() -> bool {
+    false
+}
+fn default_true() -> bool {
+    true
+}
+fn default_false() -> bool {
+    false
+}
 
 /// Metadata for a directory entry
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -78,8 +89,22 @@ pub struct FsLister;
 
 impl Lister for FsLister {
     fn list_dir(args: ListDirArgs) -> IvaldiResponse<Vec<DirEntry>> {
+        use crate::error::IvaldiError;
         let path = &args.path;
-        
+
+        // A directory that is not there is refused, not listed as empty:
+        // `[]` plus a "failed to read an entry" warning read as "the
+        // directory is empty".
+        if !path.exists() {
+            return IvaldiResponse::from_error(IvaldiError::FileNotFound(path.clone()));
+        }
+        if !path.is_dir() {
+            return IvaldiResponse::from_error(IvaldiError::InvalidArgument(format!(
+                "{} is a file, not a directory; use read_file for its content",
+                path.display()
+            )));
+        }
+
         let mut walker = ignore::WalkBuilder::new(path);
         walker
             .max_depth(Some(1))
@@ -95,15 +120,19 @@ impl Lister for FsLister {
         for entry_res in walker.build() {
             match entry_res {
                 Ok(entry) => {
-                    if entry.depth() == 0 { continue; }
-                    
+                    if entry.depth() == 0 {
+                        continue;
+                    }
+
                     let name = entry.file_name().to_string_lossy().to_string();
                     let metadata = match entry.metadata() {
                         Ok(m) => m,
                         Err(_) => continue,
                     };
 
-                    let modified = metadata.modified().ok()
+                    let modified = metadata
+                        .modified()
+                        .ok()
                         .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
                         .map(|d| d.as_secs());
 
@@ -117,7 +146,10 @@ impl Lister for FsLister {
                     });
                 }
                 Err(e) => {
-                     advisory = Some(AdvisoryMessage::tool_warn(format!("Failed to read an entry: {}", e)));
+                    advisory = Some(AdvisoryMessage::tool_warn(format!(
+                        "Failed to read an entry: {}",
+                        e
+                    )));
                 }
             }
         }
@@ -125,15 +157,18 @@ impl Lister for FsLister {
         if args.sort {
             entries.sort_by(|a, b| a.name.cmp(&b.name));
         }
-        
+
         // Safety Cap: Cap output at 1000 items (heuristic safety).
         if entries.len() > 1000 {
-             let msg = AdvisoryMessage::tool_info(format!("Directory contains {} items. Output truncated to 1000 items. Consider using filters.", entries.len()));
-             match advisory {
-                 Some(ref mut _adv) => { },
-                 None => advisory = Some(msg),
-             }
-             entries.truncate(1000);
+            let msg = AdvisoryMessage::tool_info(format!(
+                "Directory contains {} items. Output truncated to 1000 items. Consider using filters.",
+                entries.len()
+            ));
+            match advisory {
+                Some(ref mut _adv) => {}
+                None => advisory = Some(msg),
+            }
+            entries.truncate(1000);
         }
 
         let mut response = IvaldiResponse::success(entries);

@@ -7,22 +7,25 @@
 //! This is the primary interface for AI Agents. While humans may use
 //! the CLI (`ivaldi`), agents should connect to this MCP server.
 //!
-//! ## MCP TOOLS (Planned)
+//! ## MCP TOOLS
 //!
-//! ### File Operations
-//! - `find_files` - Find files matching pattern (.agentignore aware)
-//! - `list_dir` - List directory with metadata
-//! - `read_file` - Read file with optional line range
-//! - `create_file` - Create new file (with pre-flight)
-//! - `write_file` - Overwrite file (with backup)
-//! - `edit_file` - AST-based editing
+//! ### Observe
+//! - `find_files`, `list_dir`, `tree` - navigate (.agentignore aware)
+//! - `read_file`, `read_files` - read whole files or one element/section
+//! - `search_code`, `search_text`, `analyze_file`, `analyze_dir`,
+//!   `slice_codebase`, `trace_symbol` - structural and literal search
+//! - `git_read`, `read_syslogs` - read-only history and logs
 //!
-//! ### CLI Proxy
-//! - `run_command` - Execute whitelisted commands
+//! ### Mutate
+//! - `write_file`, `edit_file`, `edit_files`, `rename_symbol`,
+//!   `append_to_section`, `toggle_checkbox` - every write is journaled and backed up
 //!
-//! ### Recovery
-//! - `undo` - Revert last operation(s)
-//! - `history` - View operation journal
+//! ### Execute and recover
+//! - `run_command` - execute commands under the configured policy
+//! - `undo` - revert the last operation(s)
+//! - `session_init`, `session_get`, `session_update`, `session_list`
+//!
+//! The generated list with schemas is `docs/MAN_AGENT.json`.
 //!
 //! ## THE THIRD CHANNEL
 //!
@@ -55,24 +58,22 @@
 //! 5. Collect advisories
 //! 6. Return structured response
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use serde_json::{json, Value};
-use tracing::{info, error, warn};
-use tracing_subscriber::prelude::*;
 use std::panic;
+use tracing::{error, info, warn};
+use tracing_subscriber::prelude::*;
 
-mod tools;
 mod adt;
-mod state;
 mod protocol;
-mod server_http;
 mod response;
+mod server_http;
+mod state;
+mod tools;
+mod transport_stdio;
 
-use state::ServerState;
-use ivaldi_server::{Args, Transport};
-use ivaldi_core::config::GlobalConfig; // Added
-use ivaldi_core::response::ErrorDetail;
 use clap::Parser;
+use ivaldi_core::config::GlobalConfig;
+use ivaldi_server::{Args, Transport};
+use state::ServerState;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -90,13 +91,16 @@ async fn main() -> anyhow::Result<()> {
             "debug" => "ivaldi_server=debug,ivaldi_core=info".to_string(),
             "trace" => "ivaldi_server=trace,ivaldi_core=debug".to_string(),
             _ => {
-                eprintln!("Warning: Invalid IVALDI_LOG value '{}'. Valid values: off, error, warn, info, debug, trace. Defaulting to 'info'.", ivaldi_log);
+                eprintln!(
+                    "Warning: Invalid IVALDI_LOG value '{}'. Valid values: off, error, warn, info, debug, trace. Defaulting to 'info'.",
+                    ivaldi_log
+                );
                 "ivaldi_server=info,ivaldi_core=info".to_string()
             }
         }
-    } else if std::env::var("RUST_LOG").is_ok() {
+    } else if let Ok(rust_log) = std::env::var("RUST_LOG") {
         // Fall back to RUST_LOG for advanced users
-        std::env::var("RUST_LOG").unwrap()
+        rust_log
     } else {
         // Default to info level
         "ivaldi_server=info,ivaldi_core=info".to_string()
@@ -141,9 +145,10 @@ async fn main() -> anyhow::Result<()> {
             "Unknown panic payload".to_string()
         };
 
-        let location = panic_info.location().map(|loc| {
-            format!("{}:{}:{}", loc.file(), loc.line(), loc.column())
-        }).unwrap_or_else(|| "unknown location".to_string());
+        let location = panic_info
+            .location()
+            .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()))
+            .unwrap_or_else(|| "unknown location".to_string());
 
         // Log to journald/stderr so it's captured
         eprintln!("PANIC at {}: {}", location, msg);
@@ -151,7 +156,11 @@ async fn main() -> anyhow::Result<()> {
         tracing::error!(location = %location, message = %msg, "CRITICAL: Server panic");
     }));
 
-    info!(version = env!("CARGO_PKG_VERSION"), "ivaldi-server starting");
+    // Build identity (crate version, plus `+<sha>[-dirty]` off a clean tag),
+    // computed once by build.rs — the same string serverInfo reports.
+    let server_version = env!("IVALDI_SERVER_VERSION");
+
+    info!(version = server_version, "ivaldi-server starting");
 
     // 0. Load Configuration
     // Try CLI path -> ENV -> Default
@@ -162,13 +171,21 @@ async fn main() -> anyhow::Result<()> {
     });
 
     // 1. Apply CLI Overrides (like exec_sandboxing)
+    if cli_args.enable_gitignore {
+        config.enable_gitignore = true;
+    }
     if let Some(features) = &cli_args.exec_sandboxing {
-        use ivaldi_server::cli::SandboxFeature;
         use ivaldi_core::execution::IsolationMode;
+        use ivaldi_server::cli::SandboxFeature;
 
         // If specific features are requested, we enable Bubblewrap mode
-        if features.iter().any(|f| matches!(f, SandboxFeature::Fs | SandboxFeature::Net | SandboxFeature::All)) {
-             config.safety.isolation_mode = IsolationMode::Bubblewrap;
+        if features.iter().any(|f| {
+            matches!(
+                f,
+                SandboxFeature::Fs | SandboxFeature::Net | SandboxFeature::All
+            )
+        }) {
+            config.safety.isolation_mode = IsolationMode::Bubblewrap;
         }
 
         for feature in features {
@@ -184,7 +201,10 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    info!("Status: Operational (v{}) - OpenCode Compatible", env!("CARGO_PKG_VERSION"));
+    info!(
+        "Status: Operational (v{}) - OpenCode Compatible",
+        server_version
+    );
     if let ivaldi_core::execution::IsolationMode::Bubblewrap = config.safety.isolation_mode {
         info!(
             fs_isolation = config.safety.ro_bind_root,
@@ -194,16 +214,31 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // 2. Initialize State with Config
-    let state = match ServerState::new(config, cli_args.tool_namespace.clone(), cli_args.response_mode.clone()) {
+    let state = match ServerState::new(
+        config,
+        cli_args.tool_namespace.clone(),
+        cli_args.response_mode.clone(),
+    ) {
         Ok(s) => s,
         Err(e) => {
-            error!(error = %e, "CRITICAL: Failed to initialize server state");
+            // Fatal, so it goes to stderr unconditionally (the panic-hook
+            // pattern above): `IVALDI_LOG=off` must not be able to silence a
+            // refused start. The FULL chain, not just the top layer — for a
+            // policy load failure the chain names the policy directory and
+            // the offending .cedar file (`{:#}` joins context and causes
+            // with ": "; `%e` would show only the top context).
+            let chain = format!("{:#}", e);
+            eprintln!("CRITICAL: Failed to initialize server state: {}", chain);
+            error!(error = %chain, "CRITICAL: Failed to initialize server state");
             std::process::exit(1);
         }
     };
 
     // Log the actual mode being used
-    info!("🚀 Server initialized with response mode: {:?}", state.response_mode());
+    info!(
+        "🚀 Server initialized with response mode: {:?}",
+        state.response_mode()
+    );
     info!("📝 Tool namespace: {:?}", state.tool_namespace());
     info!("🔧 Transport: {:?}", cli_args.transport);
 
@@ -233,7 +268,6 @@ async fn main() -> anyhow::Result<()> {
 
     info!("🌍 === End Environment Variables ===");
 
-
     if state.config().enable_gitignore {
         info!("Config: Gitignore Filtering ENABLED");
     }
@@ -242,19 +276,13 @@ async fn main() -> anyhow::Result<()> {
         info!(path = config, "Config: custom file loaded");
     }
 
-    if let Some(key) = &cli_args.api_key {
-        let masked = if key.len() > 8 {
-            format!("{}...{}", &key[0..4], &key[key.len()-4..])
-        } else {
-            "********".to_string()
-        };
-        info!(api_key = masked, "Config: API Key present");
-    }
-
     // Initialize Middleware (ADT support enabled via IVALDI_ADT_ENABLED)
     let adt_client = if std::env::var("IVALDI_ADT_ENABLED").is_ok() {
         let url = std::env::var("IVALDI_VECDB_URL").ok();
-        info!("ADT: Wisdom Layer ENABLED (Target: {})", url.as_deref().unwrap_or("http://localhost:8080"));
+        info!(
+            "ADT: Wisdom Layer ENABLED (Target: {})",
+            url.as_deref().unwrap_or("http://localhost:8080")
+        );
         Some(adt::AdtClient::new(url))
     } else {
         None
@@ -265,194 +293,8 @@ async fn main() -> anyhow::Result<()> {
     // 2. Transport Loop
     match cli_args.transport {
         Transport::Stdio => {
-            info!("Mode: MCP JSON-RPC via stdio (Async)");
-            let stdin = tokio::io::stdin();
-            let reader = BufReader::new(stdin);
-            let mut lines = reader.lines();
-            let mut stdout = tokio::io::stdout();
-
-            let id_re = regex::Regex::new(r#""id"\s*:\s*(\d+|"[^"]+")"#).unwrap();
-            while let Some(line) = lines.next_line().await? {
-                if line.trim().is_empty() { continue; }
-
-                let request: Value = match serde_json::from_str(&line) {
-                    Ok(req) => req,
-                    Err(e) => {
-                        // Log parse failure with context for ADT learning
-                        warn!(
-                            error = %e,
-                            input_length = line.len(),
-                            input_preview = %if line.len() > 100 { &line[..100] } else { &line },
-                            "JSON parse failed - possible Agent formatting error"
-                        );
-                        // Try to extract ID for error response (best effort)
-                        // Optimization: compile regex once, outside loop, or use static.
-                        // For now, moving it up or just cleaning logic.
-                        if let Some(captures) = id_re.captures(&line) && let Some(id_match) = captures.get(1) {
-                                let id_str = id_match.as_str();
-                                let error_response = json!({
-                                    "jsonrpc": "2.0",
-                                    "id": serde_json::from_str::<serde_json::Value>(id_str).unwrap_or(json!(null)),
-                                    "error": {
-                                        "code": -32700,
-                                        "message": "Parse error",
-                                        "data": format!("Invalid JSON: {}", e)
-                                    }
-                                });
-                                let mut resp_str = serde_json::to_string(&error_response).unwrap();
-                                resp_str.push('\n');
-                                let _ = stdout.write_all(resp_str.as_bytes()).await;
-                                let _ = stdout.flush().await;
-                        }
-                        continue;
-                    },
-                };
-
-                let id = request.get("id").unwrap_or(&Value::Null).clone();
-                let method = request.get("method").and_then(|v| v.as_str()).unwrap_or("");
-                let middleware = middleware.clone(); // Clone ARC
-                let state_clone = state.clone();
-                let cli_args_clone = cli_args.clone();
-
-                 tracing::trace!("About to process method: '{}' with id: {:?}", method, id);
-                 tokio::select! {
-                     result = async {
-                        match method {
-                            "initialize" => protocol::handle_initialize(&request, &state_clone),
-                            "notifications/initialized" => {
-                                Ok(ivaldi_core::IvaldiResponse {
-                                    content: Some(json!({})),
-                                    is_error: false,
-                                    ui_diffs: vec![],
-                                    error: None,
-                                    advisory: vec![],
-                                })
-                            },
-                            "tools/list" => protocol::handle_tools_list(&state_clone),
-                            "tools/call" => {
-                                protocol::handle_tools_call(&request, &state_clone, &cli_args_clone, &middleware).await
-                            },
-                            _ => {
-                                if id.is_null() {
-                                    return Ok(ivaldi_core::IvaldiResponse {
-                                        content: Some(json!({})),
-                                        is_error: false,
-                                        ui_diffs: vec![],
-                                        error: None,
-                                        advisory: vec![],
-                                    });
-                                }
-                                Err("Method not found".to_string())
-                            }
-                        }
-                     } => {
-                         tracing::trace!("Method '{}' processed, result: {:?}", method, result.is_ok());
-                         match result {
-                              Ok(ivaldi_response) => {
-                                 if !id.is_null() && method != "notifications/initialized" {
-                                      // Format response based on mode using the formatter system
-                                       let is_error = ivaldi_response.is_error;
-                                      let current_mode = state_clone.response_mode();
-                                      tracing::trace!("Response mode detected: {:?}", current_mode);
-                                      let formatted_result = match *current_mode {
-                                          ivaldi_server::cli::ResponseMode::Mcp => {
-                                              // Use format_tool_response which handles both success/error and advisories
-                                              Ok(response::mcp::format_tool_response(ivaldi_response))
-                                          },
-                                          ivaldi_server::cli::ResponseMode::Openai => {
-                                              if is_error {
-                                                  // Use new OpenAI module for error formatting
-                                                  response::openai::format_error_response(ivaldi_response)
-                                              } else {
-                                                  // Use new OpenAI module for success formatting
-                                                  response::openai::format_success_response(ivaldi_response)
-                                              }
-                                          },
-
-                                          ivaldi_server::cli::ResponseMode::Auto => {
-                                              // Try to detect the appropriate format
-                                              if response::openai::detect_openai_request(&request) {
-                                                  if is_error {
-                                                      response::openai::format_error_response(ivaldi_response)
-                                                  } else {
-                                                      response::openai::format_success_response(ivaldi_response)
-                                                  }
-                                              } else {
-                                                  // Fallback to MCP using new MCP module
-                                                  Ok(response::mcp::format_tool_response(ivaldi_response))
-                                              }
-                                          }
-                                     }.unwrap_or_else(|_| {
-                                         json!({ "error": { "message": "Formatting error", "type": "formatting_error" } })
-                                     });
-
-                                     // ALL response modes use JSON-RPC envelope for stdio MCP transport
-                                     // The response mode only affects what goes INSIDE the result field
-                                     // DEFENSIVE: Bypass wrapping if the result is already a full JSON-RPC envelope
-                                     let response_to_send = if formatted_result.get("jsonrpc").is_some() {
-                                         formatted_result
-                                     } else {
-                                         json!({
-                                             "jsonrpc": "2.0",
-                                             "id": id,
-                                             "result": formatted_result
-                                         })
-                                     };
-
-                                    let mut response_string = serde_json::to_string(&response_to_send).unwrap();
-                                    response_string.push('\n');
-                                    if let Err(e) = stdout.write_all(response_string.as_bytes()).await {
-                                        error!(error = %e, "Failed to write to stdout");
-                                        break;
-                                    }
-                                    let _ = stdout.flush().await;
-                                }
-                            },
-                            Err(err) => {
-                                if !id.is_null() {
-                                    // Format error response based on mode
-                                    let error_response = match *state_clone.response_mode() {
-                                        ivaldi_server::cli::ResponseMode::Openai => {
-                                            // OpenAI mode: format error using direct OpenAI formatting
-                                            let error_detail = ErrorDetail {
-                                                code: "tool_error".to_string(),
-                                                message: err.clone(),
-                                                hint: None,
-                                                context: None,
-                                            };
-                                            let ivaldi_error = ivaldi_core::IvaldiResponse {
-                                                content: None,
-                                                is_error: true,
-                                                ui_diffs: vec![],
-                                                error: Some(error_detail),
-                                                advisory: vec![],
-                                            };
-                                            response::openai::format_error_response(ivaldi_error)
-                                                .unwrap_or_else(|_| {
-                                                    json!({ "error": { "message": err, "type": "formatting_error" } })
-                                                })
-                                        },
-                                        _ => {
-                                            // MCP mode: standard JSON-RPC error
-                                            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": err } })
-                                        }
-                                    };
-
-                                    let mut response_string = serde_json::to_string(&error_response).unwrap();
-                                    response_string.push('\n');
-                                    let _ = stdout.write_all(response_string.as_bytes()).await;
-                                    let _ = stdout.flush().await;
-                                }
-                            }
-                        }
-                    }
-                    _ = tokio::signal::ctrl_c() => {
-                        info!("Received SIGINT, shutting down stdio loop...");
-                        break;
-                    }
-                }
-            }
-        },
+            transport_stdio::run(state, cli_args.clone(), middleware).await?;
+        }
         Transport::Http => {
             info!(port = cli_args.port, "Mode: MCP JSON-RPC via HTTP");
             server_http::run(cli_args.port, state, middleware, cli_args.clone()).await?;

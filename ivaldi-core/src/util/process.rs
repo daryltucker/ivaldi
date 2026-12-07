@@ -2,7 +2,7 @@ use std::io;
 use std::process::{Child, Command};
 
 /// Process guard that ensures child processes are killed and reaped on drop.
-/// 
+///
 /// This implements the "ProcessGuard" pattern to prevent zombie processes
 /// and ensure cleanup even on panic/cancellation.
 pub struct ProcessGuard {
@@ -22,13 +22,13 @@ impl ProcessGuard {
         }
 
         let child = command.spawn()?;
-        
+
         #[cfg(windows)]
         let _job = {
             // Windows Job Objects for tree termination
             // This is a simplified placeholder for the Windows implementation
             // Real implementation would involve winapi calls to assign process to job
-            None::<()> 
+            None::<()>
         };
 
         Ok(Self {
@@ -47,12 +47,12 @@ impl ProcessGuard {
         if let Some(child) = &mut self.child {
             #[cfg(unix)]
             {
-                use libc::{killpg, SIGKILL, SIGTERM};
+                use libc::{SIGKILL, SIGTERM, killpg};
                 let pid = child.id() as i32;
-                
+
                 // 1. Try SIGTERM first
                 let _ = unsafe { killpg(pid, SIGTERM) };
-                
+
                 // 2. Wait a bit for it to exit
                 let mut count = 0;
                 while count < 10 {
@@ -62,7 +62,7 @@ impl ProcessGuard {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                     count += 1;
                 }
-                
+
                 // 3. Fallback to SIGKILL
                 let _ = unsafe { killpg(pid, SIGKILL) };
             }
@@ -103,5 +103,42 @@ impl Drop for ProcessGuard {
                 let _ = child.wait(); // Reap zombie
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_spawn_and_wait() {
+        let mut guard = ProcessGuard::spawn(&mut Command::new("true")).expect("spawn true");
+        let status = guard.wait().expect("wait");
+        assert!(status.success());
+        // Double-wait is an error, not a panic.
+        assert!(guard.wait().is_err());
+    }
+
+    #[test]
+    fn test_kill_tree_terminates_sleeper() {
+        let mut cmd = Command::new("sleep");
+        cmd.arg("30");
+        let mut guard = ProcessGuard::spawn(&mut cmd).expect("spawn sleep");
+        let start = std::time::Instant::now();
+        guard.kill_tree().expect("kill_tree");
+        drop(guard); // reaps
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "sleeper terminated promptly"
+        );
+    }
+
+    #[test]
+    fn test_wait_with_output() {
+        let mut cmd = Command::new("echo");
+        cmd.arg("hi").stdout(std::process::Stdio::piped());
+        let guard = ProcessGuard::spawn(&mut cmd).expect("spawn echo");
+        let out = guard.wait_with_output().expect("output");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hi");
     }
 }

@@ -3,6 +3,21 @@ set -e
 unset ANTIGRAVITY_AGENT
 unset AI_AGENT
 
+# Safe removal limited to this script's own sandbox; prefers trash(1) if present.
+remove_sandbox() {
+    case "$1" in
+        tests/middleware_verify|tests/middleware_verify/*) ;;
+        *) echo "refusing to remove unexpected path: $1"; exit 1 ;;
+    esac
+    # The sandbox path is guarded above; `trash` on some machines is not
+    # trash-cli (one dev machine's rejects every argument with "illegal option"),
+    # so a failed trash falls back to rm within the guarded path.
+    if command -v trash >/dev/null 2>&1 && trash "$1" 2>/dev/null; then
+        return 0
+    fi
+    rm -rf "$1"
+}
+
 # Setup sandbox in tests/
 mkdir -p tests/middleware_verify
 cd tests/middleware_verify
@@ -22,7 +37,9 @@ echo "Building server..."
 # Go back to root to build
 cd ../..
 cargo build -p ivaldi-server --quiet
-SERVER_BIN="./target/debug/ivaldi-server"
+# Target dir may be redirected by .cargo/config.toml — ask cargo, don't hardcode.
+TARGET_DIR=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+SERVER_BIN="$TARGET_DIR/debug/ivaldi-server"
 
 echo "=== TEST 1: GitAwareness (Middleware Pre-Flight) ==="
 # Should warn about ignored file
@@ -41,7 +58,7 @@ echo "=== TEST 2: PermissionFixer (Contextual Density) ==="
 # Should fail with EACCES and give rich context about PARENT (since we can't create file)
 if [ -d "tests/middleware_verify/readonly_dir" ]; then
     chmod 700 tests/middleware_verify/readonly_dir # Restore perms to allow deletion
-    trash tests/middleware_verify/readonly_dir
+    remove_sandbox tests/middleware_verify/readonly_dir
 fi
 mkdir -p tests/middleware_verify/readonly_dir
 chmod 000 tests/middleware_verify/readonly_dir # NO Access
@@ -68,7 +85,7 @@ echo "Cleaning up..."
 chmod 700 tests/middleware_verify/readonly_dir
 # Ensure we trash the directory we created
 if [ -d "tests/middleware_verify" ]; then
-    trash tests/middleware_verify
+    remove_sandbox tests/middleware_verify
 else
     echo "Warning: tests/middleware_verify not found for cleanup"
 fi

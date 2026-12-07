@@ -11,9 +11,11 @@ use serde_json::Value;
 /// This includes explicit client type declarations and environment indicators.
 pub fn detect_openai_request(request: &Value) -> bool {
     // Check for OpenAI-style client hints
-    if let Some(client_type) = request.get("_meta")
+    if let Some(client_type) = request
+        .get("_meta")
         .and_then(|meta| meta.get("client_type"))
-        .and_then(|v| v.as_str()) {
+        .and_then(|v| v.as_str())
+    {
         return client_type == "openai";
     }
 

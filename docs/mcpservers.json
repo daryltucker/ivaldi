@@ -1,19 +1,10 @@
 {
     "mcpServers": {
-        "ivaldi-native": {
-            "command": "cargo",
-            "args": [
-                "run",
-                "--release",
-                "--bin",
-                "ivaldi-server",
-                "--",
-                "--transport",
-                "stdio"
-            ],
+        "ivaldi": {
+            "command": "/home/you/.cargo/bin/ivaldi-server",
+            "args": [],
             "env": {
-                "IVALDI_LOG": "info",
-                "IVALDI_ROOT": "/home/daryl/Projects"
+                "IVALDI_LOG": "info"
             }
         },
         "ivaldi-docker": {
@@ -25,24 +16,9 @@
                 "--env",
                 "IVALDI_LOG=info",
                 "--volume",
-                "/home/daryl/Projects:/projects",
-                "daryltucker/ivaldi-mcp:latest",
-                "--transport",
-                "stdio"
+                "/home/you/Projects:/projects",
+                "ivaldi-mcp"
             ]
-        },
-        "ivaldi-gateway": {
-            "command": "docker",
-            "args": [
-                "mcp",
-                "gateway",
-                "run",
-                "--allowed-host",
-                "host.docker.internal"
-            ],
-            "env": {
-                "DOCKER_MCP_CONFIG": "/path/to/docker-mcp.yaml"
-            }
         }
     }
 }

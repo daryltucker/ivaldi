@@ -24,21 +24,25 @@ def main():
     sandbox = tempfile.mkdtemp(prefix="ivaldi_tier3_")
     print(f"Running Tier 3 Test in Sandbox: {sandbox}")
     
-    # Locate Binary
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    server_bin = os.path.join(repo_root, "target/debug/ivaldi-server")
-    
+    # Locate Binary (target dir may be redirected by .cargo/config.toml)
+    import _paths
+    server_bin = _paths.server_binary()
+
     if not os.path.exists(server_bin):
         log_fail(f"Server binary not found at {server_bin}. Run 'cargo build' first.")
 
     # 2. Start Server Process
+    # Opened in the sandbox, as a client opens it in a project: ./ is the
+    # launch directory and every tool path must stay inside it, so a server
+    # started in the repo correctly refuses to write into a /tmp sandbox.
     process = subprocess.Popen(
         [server_bin],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=sys.stderr, # Pass stderr through to console for debugging
         text=True,
-        bufsize=0 # Unbuffered
+        bufsize=0, # Unbuffered
+        cwd=sandbox,
     )
 
     def send_request(method, params, req_id):
@@ -97,13 +101,15 @@ def main():
             "arguments": {
                 "path": test_file,
                 "grep": "^Hello",
-                "replacement": "Goodbye",
-                "overwrite": True
+                "replacement": "Goodbye"
             }
         }, 2)
 
-        if "error" in res:
-            log_fail(f"edit_file failed: {res['error']}")
+        # A tool refusal is result.isError, not a JSON-RPC error. This test
+        # used to send a bogus `overwrite` here and pass because the server
+        # dropped unknown arguments and the check below never looked.
+        if "error" in res or res.get("result", {}).get("isError"):
+            log_fail(f"edit_file failed: {res}")
             
         with open(test_file, 'r') as f:
             content = f.read()
@@ -116,7 +122,7 @@ def main():
         res = send_request("tools/call", {
             "name": "undo",
             "arguments": {
-                "path": sandbox # Undo usually takes project root or path context
+                
             }
         }, 3)
 

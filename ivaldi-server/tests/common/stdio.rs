@@ -1,8 +1,8 @@
-use std::process::{Command, Child, Stdio, ChildStdin, ChildStdout};
-use std::io::{Write, BufRead, BufReader};
-use std::fs;
-use tempfile::TempDir;
 use serde_json::json;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use tempfile::TempDir;
 
 /// RAII Wrapper for Stdio Server Process
 #[allow(dead_code)]
@@ -20,12 +20,8 @@ impl StdioTestServer {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let root = temp_dir.path().join("project");
         fs::create_dir_all(&root).expect("Failed to create project root");
-        // Ensure binary is built (once per test suite run ideally, but here per test)
-        let status = Command::new("cargo")
-            .args(&["build", "--bin", "ivaldi-server"])
-            .status()
-            .expect("Failed to build server");
-        assert!(status.success(), "Server binary build failed");
+        // The binary is CARGO_BIN_EXE_ivaldi-server, built by the outer cargo
+        // before integration tests run — never a spawned `cargo build`.
         (temp_dir, root)
     }
 
@@ -33,13 +29,17 @@ impl StdioTestServer {
         Self::spawn_with_env(temp_dir, root, std::collections::HashMap::new())
     }
 
-    pub fn spawn_with_env(temp_dir: TempDir, root: std::path::PathBuf, env: std::collections::HashMap<&str, &str>) -> Self {
+    pub fn spawn_with_env(
+        temp_dir: TempDir,
+        root: std::path::PathBuf,
+        env: std::collections::HashMap<&str, &str>,
+    ) -> Self {
         let server_bin = env!("CARGO_BIN_EXE_ivaldi-server");
-        
+
         let mut cmd = Command::new(server_bin);
         cmd.current_dir(&root);
         cmd.env("IVALDI_CONFIG", temp_dir.path().join("config"));
-        
+
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -73,8 +73,12 @@ impl StdioTestServer {
     pub fn send(&mut self, req: serde_json::Value) {
         let req_str = req.to_string();
         if let Some(stdin) = self.stdin.as_mut() {
-            stdin.write_all(req_str.as_bytes()).expect("Failed to write to stdin");
-            stdin.write_all(b"\n").expect("Failed to write newline to stdin");
+            stdin
+                .write_all(req_str.as_bytes())
+                .expect("Failed to write to stdin");
+            stdin
+                .write_all(b"\n")
+                .expect("Failed to write newline to stdin");
             stdin.flush().expect("Failed to flush stdin");
         } else {
             panic!("Stdin not available");
@@ -85,7 +89,9 @@ impl StdioTestServer {
     pub fn recv(&mut self) -> serde_json::Value {
         let mut line = String::new();
         if let Some(reader) = self.reader.as_mut() {
-            let bytes = reader.read_line(&mut line).expect("Failed to read line from stdout");
+            let bytes = reader
+                .read_line(&mut line)
+                .expect("Failed to read line from stdout");
             if bytes == 0 {
                 panic!("Server closed stdout unexpectedly");
             }
@@ -111,6 +117,17 @@ impl StdioTestServer {
 
 impl Drop for StdioTestServer {
     fn drop(&mut self) {
+        // Graceful first: closing stdin ends the server's line loop, letting
+        // it exit cleanly — required for llvm-cov profraw flushing (a
+        // SIGKILLed instrumented process reports 0% coverage). Kill only as
+        // a fallback.
+        drop(self.stdin.take());
+        for _ in 0..40 {
+            if let Ok(Some(_)) = self.process.try_wait() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         let _ = self.process.kill();
         let _ = self.process.wait();
     }

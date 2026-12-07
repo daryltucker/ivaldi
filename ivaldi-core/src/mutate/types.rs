@@ -4,12 +4,19 @@ use std::path::PathBuf;
 
 /// Arguments for the write_file tool
 ///
-/// **Behavior**: Writes full content to a file. Atomic, safe, and backed up.
-/// **Smart Default**: If file exists and `overwrite=false`, content is **appended** to the end.
+/// **Behavior**: Writes full content to a file. Atomic and journaled; a
+/// file git does not ignore is backed up first so `undo` can restore it.
+/// **An existing file is never touched implicitly**: with neither flag the
+/// call is refused (`collision_error`, naming the file). `overwrite: true`
+/// replaces it; `append: true` adds to its end; both together are refused
+/// (`invalid_arg`). A new file needs no flag.
 /// **Safety**:
-/// - **Backup First**: Original content backed up to `.ivaldi/backups/`.
-/// - **Advisory Richness**: Reveals original line/byte count and provides instructions on 'overwrite: true' when an implicit append occurs.
+/// - **Backup First**: the original is copied to `.ivaldi/backups/` unless
+///   git ignores the path (then the write is journaled without a copy and
+///   an advisory says so).
+/// - **Advisory Richness**: an append reports the original line/byte count.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WriteFileArgs {
     /// Path to the file to write
     pub path: PathBuf,
@@ -17,11 +24,11 @@ pub struct WriteFileArgs {
     /// Content to write
     pub content: String,
 
-    /// Overwrite existing file (default: false)
+    /// Replace an existing file (default: false). Mutually exclusive with `append`.
     #[serde(default = "default_false")]
     pub overwrite: bool,
 
-    /// Append to existing file (default: false)
+    /// Add to the end of an existing file (default: false). Mutually exclusive with `overwrite`.
     #[serde(default = "default_false")]
     pub append: bool,
 }
@@ -31,17 +38,24 @@ pub struct WriteFileArgs {
 /// **Behavior**: Surgically modifies content using selectors.
 /// **Selectors (Exactly one required)**:
 /// - `query`: `vecq` query string for AST node matching.
+/// - `anchor`: Literal text (multi-line supported) that must appear exactly
+///   once in the file; replaced verbatim. Parser-independent and whitespace-exact.
 /// - `grep`: Regex pattern for matching a single line.
 /// - `from_line`/`to_line`: Exact 1-indexed line range.
 ///
 /// **Safety**:
 /// - **AST-First**: Nodes are more stable than lines for source code.
+/// - **Uniqueness**: `anchor` and `query` refuse ambiguous matches, listing
+///   each site with surrounding context.
+/// - **Failure Context**: every refusal includes the actual source lines
+///   around the best candidate, so the retry needs no re-read.
 /// - **Pre-flight Logic**: Heuristics check for git-ignore and syntax errors.
 ///
 /// **Preview Mode**: Set `preview: true` to see the diff without applying changes.
 ///
 /// **Usage**: Use to modify specific parts of a file without rewriting the whole content.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EditFileArgs {
     /// Path to the file to edit
     pub path: PathBuf,
@@ -49,8 +63,18 @@ pub struct EditFileArgs {
     /// Replacement content
     pub replacement: String,
 
-    /// vecq query selector (AST) (e.g., .functions[], .classes[], .structs[], .imports[], .comments[])
+    /// vecq query selector (AST) (e.g., .functions[], .classes[], .structs[], .imports[], .list_items[])
     pub query: Option<String>,
+
+    /// Markdown only: restrict `query` to the elements directly under this
+    /// heading path, outermost first (e.g. `["Title", "Tasks"]`). Refused
+    /// with the real paths when it matches no heading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<Vec<String>>,
+
+    /// Literal anchor selector: exact text to replace (must occur exactly once).
+    /// Whitespace matters — copy the text verbatim from the file.
+    pub anchor: Option<String>,
 
     /// Regex line matching selector
     pub grep: Option<String>,
@@ -68,55 +92,91 @@ pub struct EditFileArgs {
 
 /// Arguments for the edit_files tool
 ///
-/// **Behavior**: Transactional multi-file edit. Either all edits apply successfully, or the entire transaction is rolled back.
-/// **Safety**: Atomic and journaled. Inherits safety from `edit_file`.
-/// **Usage**: Use when a change spans multiple related files and must be applied consistently (e.g., refactoring a trait and all its usages).
+/// **Behavior**: Transactional multi-file edit with **resolve-then-apply**
+/// semantics: every selector (including line numbers) is resolved against the
+/// ORIGINAL file content, then all edits apply in one pass. An earlier edit
+/// can never shift the line numbers of a later one.
+/// **Safety**:
+/// - Atomic: any missing/ambiguous selector refuses the whole batch — nothing is written.
+/// - Overlapping edits to the same region are a hard error.
+/// - Journaled per file: each written file is one undoable operation.
+///
+/// **Preview**: set `preview: true` on every edit to get each file's combined diff with nothing written or journaled. A batch is previewed or applied whole: mixing `preview: true` and `false` is refused.
+///
+/// **Usage**: Use when a change spans multiple files, or multiple regions of one file — line-addressed multi-edits to the same file are safe here.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct EditFilesArgs {
     pub edits: Vec<EditFileArgs>,
 }
 
+/// Where a rename applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RenameScope {
+    /// The one file at `path`: its definition and every reference in it.
+    #[default]
+    File,
+    /// Every file under the directory (`path` itself, or the directory of
+    /// the file at `path`) that defines, calls or imports the symbol.
+    Directory,
+    /// Every such file under the project root.
+    Project,
+}
+
 /// Arguments for the rename_symbol tool
 ///
-/// **Behavior**: AST-aware symbol renaming across files with scope control.
-/// **Symbol Types**: function, variable, class, struct, or "any" for all types.
-/// **Scopes**: file (single file), directory (all files in directory), project (all project files).
-/// **Safety**: Atomic multi-file operations with backup and rollback.
+/// **Behavior**: Renames a symbol — its definition and every reference
+/// (call sites, imports) — by name. `scope` is `file` by default: the one
+/// file at `path`. `directory` and `project` discover the files with the
+/// `trace_symbol` walk (`.agentignore` respected, Markdown/text skipped),
+/// rewrite them all or none, and journal each file as one undoable
+/// operation. Name-based: vecq has no type information, so a variable
+/// sharing a function's name is renamed too (an `also_renamed` advisory
+/// says so); string literals and comment trivia are never rewritten.
+/// **Symbol Types**: `function`, `variable`, `class`/`struct`, `import`
+/// or `any` — a check that such an element carries the name, not a filter.
+/// **Safety**: atomic across files with rollback; refused when a file under
+/// the scope could not be parsed (a rename it might miss).
 ///
-/// **Usage**: Use for safe refactoring of symbols across your codebase.
+/// **Usage**: `{ "path": "src/lib.rs", "old_name": "parse", "new_name": "parse_config", "scope": "project" }`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct RenameSymbolArgs {
-    /// Path to the file containing the symbol to rename
+    /// The file to rename in (`file` scope), or a file/directory that
+    /// anchors a `directory`/`project` rename.
     pub path: String,
     /// Current name of the symbol to rename
     pub old_name: String,
     /// New name for the symbol
     pub new_name: String,
-    /// Optional: Specific type of symbol (function, variable, class, etc.)
-    /// If None, will attempt to match any symbol type
+    /// Optional: the kind the symbol must have (function, variable, class,
+    /// struct, import); refused when no such element carries the name.
     pub symbol_type: Option<String>,
-    /// Optional: Scope limitation (file, directory, project)
-    /// Defaults to "file" for safety
-    pub scope: Option<String>,
+    /// `file` (default), `directory` or `project`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<RenameScope>,
 }
 
 fn default_false() -> bool {
     false
 }
 
-/// Result of a preview edit - shows what would change without applying
+/// Result of a preview edit - shows what would change without applying.
+/// The diff appears once for the agent (here) and once for the user
+/// (`ui_diffs`, audience-tagged); the 500-character before/after previews
+/// an earlier version also carried repeated what the diff already said.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EditPreview {
     /// Path to the file that would be edited
     pub path: PathBuf,
-    /// The diff that would be applied
+    /// The unified diff that would be applied
     pub diff: String,
-    /// Original content preview (first 500 chars)
-    pub original_preview: String,
-    /// New content preview (first 500 chars)
-    pub modified_preview: String,
-    /// Number of lines changed
+    /// Lines the edit adds (hunk lines, headers excluded)
+    pub lines_added: usize,
+    /// Lines the edit removes
+    pub lines_removed: usize,
+    /// The larger of added/removed: "N lines changed"
     pub lines_changed: usize,
     /// Heuristics that would be applied
     pub heuristics_triggered: Vec<String>,

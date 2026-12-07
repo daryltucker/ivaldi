@@ -1,21 +1,15 @@
-
-use axum::{
-    extract::State,
-    http::StatusCode,
-    routing::post,
-    Json, Router,
-};
+use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tracing::info;
 
-use crate::state::ServerState;
-use crate::tools::middleware::Middleware;
 use crate::protocol;
 use crate::response;
-use ivaldi_server::Args;
+use crate::state::ServerState;
+use crate::tools::middleware::Middleware;
 use ivaldi_core::response::ErrorDetail;
+use ivaldi_server::Args;
 
 #[derive(Clone)]
 struct AppState {
@@ -24,7 +18,12 @@ struct AppState {
     args: Args,
 }
 
-pub async fn run(port: u16, state: ServerState, middleware: Arc<Middleware>, args: Args) -> anyhow::Result<()> {
+pub async fn run(
+    port: u16,
+    state: ServerState,
+    middleware: Arc<Middleware>,
+    args: Args,
+) -> anyhow::Result<()> {
     let app_state = AppState {
         server_state: state,
         middleware,
@@ -37,13 +36,36 @@ pub async fn run(port: u16, state: ServerState, middleware: Arc<Middleware>, arg
 
     let addr = format!("0.0.0.0:{}", port);
     info!("Starting HTTP server on {}", addr);
-    
+
     let listener = TcpListener::bind(addr).await?;
     let local_addr = listener.local_addr()?;
     info!("Listening on {}", local_addr);
-    axum::serve(listener, app).await?;
+    // Graceful shutdown on SIGINT/SIGTERM: lets in-flight requests finish
+    // and lets an instrumented binary flush coverage data (a SIGKILLed
+    // process reports 0%). Mirrors the stdio loop's ctrl_c handling.
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
 
     Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("SIGTERM handler installation");
+        tokio::select! {
+            _ = ctrl_c => {},
+            _ = term.recv() => {},
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ctrl_c.await;
+    }
+    info!("Shutdown signal received, stopping HTTP server");
 }
 
 #[axum::debug_handler]
@@ -53,15 +75,10 @@ async fn handle_mcp_request(
 ) -> (StatusCode, Json<Value>) {
     let id = request.get("id").unwrap_or(&Value::Null).clone();
     let method = request.get("method").and_then(|v| v.as_str()).unwrap_or("");
-    
-    // TODO: Reuse logic from main.rs loop
-    // Ideally refactor main.rs loop body into a generic `process_request` function
-    // For now, I'll allow some duplication or I will refactor protocol.rs to handle the dispatch fully.
-    
-    // Refactoring plan: I will call protocol::handle_dispatch if I move the dispatch logic there.
-    // But currently main.rs handles the switch.
-    // Let's implement the switch here for parity.
 
+    // The method switch mirrors transport_stdio.rs: both transports route to the
+    // same protocol::handle_* functions and must stay in parity (tier2_http_server.rs
+    // exercises this path end to end).
     let result = match method {
         "initialize" => protocol::handle_initialize(&request, &state.server_state),
         "notifications/initialized" => {
@@ -73,13 +90,27 @@ async fn handle_mcp_request(
                 error: None,
                 advisory: vec![],
             };
-            return (StatusCode::OK, Json(json!({ "jsonrpc": "2.0", "id": id, "result": success_response.content })));
-        },
+            return (
+                StatusCode::OK,
+                Json(json!({ "jsonrpc": "2.0", "id": id, "result": success_response.content })),
+            );
+        }
         "tools/list" => protocol::handle_tools_list(&state.server_state),
-        "tools/call" => protocol::handle_tools_call(&request, &state.server_state, &state.args, &state.middleware).await,
+        "tools/call" => {
+            protocol::handle_tools_call(
+                &request,
+                &state.server_state,
+                &state.args,
+                &state.middleware,
+            )
+            .await
+        }
         _ => {
-            if id.is_null() { 
-                 return (StatusCode::OK, Json(json!({"jsonrpc": "2.0", "result": null}))); 
+            if id.is_null() {
+                return (
+                    StatusCode::OK,
+                    Json(json!({"jsonrpc": "2.0", "result": null})),
+                );
             }
             Err(format!("Method not found: {}", method))
         }
@@ -93,11 +124,17 @@ async fn handle_mcp_request(
                 ivaldi_server::cli::ResponseMode::Mcp => {
                     if is_error {
                         // Use new MCP module for error formatting
-                        let error_detail = ivaldi_response.error.as_ref().unwrap();
-                        Ok(response::mcp::format_error_content(
-                            error_detail.code.clone(),
-                            error_detail.message.clone()
-                        ))
+                        if let Some(error_detail) = &ivaldi_response.error {
+                            Ok(response::mcp::format_error_content(
+                                error_detail.code.clone(),
+                                error_detail.message.clone()
+                            ))
+                        } else {
+                            Ok(response::mcp::format_error_content(
+                                "internal_error".to_string(),
+                                "Unknown error".to_string()
+                            ))
+                        }
                     } else {
                         // Use new MCP module for success formatting
                         Ok(response::mcp::format_success_content(
@@ -126,11 +163,17 @@ async fn handle_mcp_request(
                     } else {
                         // Fallback to MCP using new MCP module
                         if is_error {
-                            let error_detail = ivaldi_response.error.as_ref().unwrap();
-                            Ok(response::mcp::format_error_content(
-                                error_detail.code.clone(),
-                                error_detail.message.clone()
-                            ))
+                            if let Some(error_detail) = &ivaldi_response.error {
+                                Ok(response::mcp::format_error_content(
+                                    error_detail.code.clone(),
+                                    error_detail.message.clone()
+                                ))
+                            } else {
+                                Ok(response::mcp::format_error_content(
+                                    "internal_error".to_string(),
+                                    "Unknown error".to_string()
+                                ))
+                            }
                         } else {
                             Ok(response::mcp::format_success_content(
                                 ivaldi_response.content.unwrap_or(Value::Null)
@@ -139,7 +182,7 @@ async fn handle_mcp_request(
                     }
                 }
             }.unwrap_or_else(|err| {
-                json!({ "error": { "message": format!("{}", err), "type": "formatting_error" } })
+                json!({ "error": { "message": err.to_string(), "type": "formatting_error" } })
             });
 
             // Wrap MCP responses in JSON-RPC envelope, leave OpenAI/OpenCode as-is
@@ -162,12 +205,12 @@ async fn handle_mcp_request(
                             "result": formatted_result
                         })
                     }
-                },
-                _ => formatted_result
+                }
+                _ => formatted_result,
             };
 
             (StatusCode::OK, Json(response_to_send))
-        },
+        }
         Err(err) => {
             // Format error response based on mode
             let error_response = match *state.server_state.response_mode() {
@@ -186,11 +229,10 @@ async fn handle_mcp_request(
                         error: Some(error_detail),
                         advisory: vec![],
                     };
-                    response::openai::format_error_response(ivaldi_error)
-                        .unwrap_or_else(|_| {
-                            json!({ "error": { "message": err, "type": "formatting_error" } })
-                        })
-                },
+                    response::openai::format_error_response(ivaldi_error).unwrap_or_else(
+                        |_| json!({ "error": { "message": err, "type": "formatting_error" } }),
+                    )
+                }
                 _ => {
                     // MCP mode: standard JSON-RPC error
                     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": err } })

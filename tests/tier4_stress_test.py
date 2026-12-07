@@ -61,8 +61,9 @@ def generate_10mb_file(path):
     return total_lines
 
 def main():
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    server_bin = os.path.join(repo_root, "target/debug/ivaldi-server")
+    # Target dir may be redirected by .cargo/config.toml
+    import _paths
+    server_bin = _paths.server_binary()
 
     if not os.path.exists(server_bin):
         print(f"{RED}Server binary not found at {server_bin}. Run 'make build' first.{RESET}")
@@ -78,6 +79,9 @@ def main():
         stderr=subprocess.PIPE,
         text=True,
         bufsize=0,
+        # Opened in the sandbox, as a client opens it in a project:
+        # ./ is the launch directory; tool paths outside it are refused.
+        cwd=sandbox,
     )
 
     def rpc(method, params, req_id):

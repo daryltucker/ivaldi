@@ -9,10 +9,11 @@ fn test_read_with_query_ast() {
     let root = temp_dir.path();
     std::fs::create_dir(root.join("src")).unwrap();
     let file_path = root.join("src/lib.rs");
-    
+
     // Create a Rust file with known structure
     let mut f = File::create(&file_path).unwrap();
-    f.write_all(r#"
+    f.write_all(
+        r#"
 fn main() {
     println!("Hello");
 }
@@ -20,12 +21,16 @@ fn main() {
 fn helper() {
     let x = 1;
 }
-"#.as_bytes()).unwrap();
+"#
+        .as_bytes(),
+    )
+    .unwrap();
 
     // Query for all functions
     let args = ReadFileArgs {
         path: file_path.clone(),
         query: Some(".functions[]".to_string()),
+        section: None,
         ..Default::default()
     };
 
@@ -41,14 +46,18 @@ fn test_read_with_grep_no_context() {
     let temp_dir = TempDir::new().unwrap();
     let root = temp_dir.path();
     let file_path = root.join("notes.txt");
-    
+
     let mut f = File::create(&file_path).unwrap();
-    f.write_all(r#"Line 1
+    f.write_all(
+        r#"Line 1
 TODO: Fix bug
 Line 3
 FIXME: Another bug
 Line 5
-"#.as_bytes()).unwrap();
+"#
+        .as_bytes(),
+    )
+    .unwrap();
 
     // Grep for TODO/FIXME with ZERO context to test pure filtering
     let args = ReadFileArgs {
@@ -71,14 +80,18 @@ fn test_read_with_grep_and_context() {
     let temp_dir = TempDir::new().unwrap();
     let root = temp_dir.path();
     let file_path = root.join("context.txt");
-    
+
     let mut f = File::create(&file_path).unwrap();
-    f.write_all(r#"ALPHA
+    f.write_all(
+        r#"ALPHA
 BETA
 TARGET
 GAMMA
 DELTA
-"#.as_bytes()).unwrap();
+"#
+        .as_bytes(),
+    )
+    .unwrap();
 
     // Grep for TARGET with 1 line context
     let args = ReadFileArgs {
@@ -90,7 +103,7 @@ DELTA
 
     let result = FsObserver::read_file(args);
     let content = result.content.unwrap().content;
-    
+
     if content.contains("ALPHA") {
         println!("DEBUG CONTENT:\n{}", content);
     }

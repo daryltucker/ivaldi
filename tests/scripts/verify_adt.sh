@@ -6,7 +6,9 @@ set -e
 
 echo "Building server..."
 cargo build -p ivaldi-server --quiet
-SERVER_BIN="./target/debug/ivaldi-server"
+# Target dir may be redirected by .cargo/config.toml — ask cargo, don't hardcode.
+TARGET_DIR=$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+SERVER_BIN="$TARGET_DIR/debug/ivaldi-server"
 
 echo "=== TEST 1: Blind Discovery (list_tools) ==="
 REQ='{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}'
@@ -38,7 +40,8 @@ pushd ../vecdb-mcp > /dev/null
 cargo build -p vecdb-cli --quiet
 popd > /dev/null
 
-VECDB_BIN="../vecdb-mcp/target/debug/vecdb"
+VECDB_TARGET=$(cd ../vecdb-mcp && cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+VECDB_BIN="$VECDB_TARGET/debug/vecdb"
 
 # 3. Prepare Collection (ivaldi_ops)
 

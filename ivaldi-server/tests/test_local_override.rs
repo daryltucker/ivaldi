@@ -60,7 +60,7 @@ fn test_local_policy_overrides_global() {
     reader.read_line(&mut line).unwrap();
 
     // Call echo -> Should be ALLOWED because Global is ignored when Local exists
-    stdin.write_all(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_command", "arguments": {"command": "echo", "args": ["local override"]}}}).to_string().as_bytes()).unwrap();
+    stdin.write_all(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "run_command", "arguments": {"command": "echo", "args": ["local override"], "description": "echo under the local override policy"}}}).to_string().as_bytes()).unwrap();
     stdin.write_all(b"\n").unwrap();
 
     line.clear();
@@ -68,6 +68,7 @@ fn test_local_policy_overrides_global() {
     let resp: serde_json::Value = serde_json::from_str(&line).unwrap();
 
     child.kill().unwrap();
+    child.wait().ok();
     // Check that the response is successful (has result, no error)
     assert!(
         resp.get("result").is_some(),

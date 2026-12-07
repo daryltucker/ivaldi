@@ -1,8 +1,8 @@
-use thiserror::Error;
 use std::path::PathBuf;
+use thiserror::Error;
 
 /// Core error types for ivaldi-core.
-/// 
+///
 /// These focus on machine-readable categories that help agents
 /// decide on recovery strategies.
 #[derive(Error, Debug)]
@@ -56,6 +56,19 @@ pub enum IvaldiError {
     #[error("Write collision: {0}")]
     WriteCollision(String),
 
+    /// A path resolved outside the ceiling (`IVALDI_ROOT`, else the project
+    /// root). Distinct from "not found" on purpose: the file may well exist —
+    /// ivaldi refuses to touch it, and the agent must not retry elsewhere.
+    #[error("Outside root: {0}")]
+    OutsideRoot(String),
+
+    /// A Cedar `forbid` rule (or a policy engine that could not evaluate,
+    /// failing closed) refused the call. Its own code so an agent can tell
+    /// "the operator forbade this" from a crash: the gate used to wrap the
+    /// refusal in `Internal`, and the wire said `internal_error`.
+    #[error("Refused by policy: {0}")]
+    PolicyDenied(String),
+
     #[error("Internal error: {0}")]
     Internal(String),
 }
@@ -80,6 +93,8 @@ impl IvaldiError {
             IvaldiError::Regex(_) => "regex_error",
             IvaldiError::Refactoring(_) => "refactoring_error",
             IvaldiError::WriteCollision(_) => "collision_error",
+            IvaldiError::OutsideRoot(_) => "outside_root",
+            IvaldiError::PolicyDenied(_) => "policy_deny",
             IvaldiError::Internal(_) => "internal_error",
         }
     }

@@ -16,8 +16,8 @@
 //! When no conversation_id is provided, operations default to session-level context.
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// Conversation persistence mode
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, Default)]
@@ -46,7 +46,10 @@ impl std::str::FromStr for ConversationMode {
         match s.to_lowercase().as_str() {
             "persist" => Ok(Self::Persist),
             "incognito" => Ok(Self::Incognito),
-            _ => Err(format!("Invalid conversation mode: '{}'. Expected 'persist' or 'incognito'", s)),
+            _ => Err(format!(
+                "Invalid conversation mode: '{}'. Expected 'persist' or 'incognito'",
+                s
+            )),
         }
     }
 }
@@ -59,13 +62,13 @@ impl std::str::FromStr for ConversationMode {
 pub struct ConversationContext {
     /// Unique conversation identifier (e.g., UUID from IDE)
     pub id: String,
-    
+
     /// Persistence mode (Persist or Incognito)
     pub mode: ConversationMode,
-    
+
     /// When this conversation started
     pub started: DateTime<Utc>,
-    
+
     /// Last activity timestamp
     pub last_active: DateTime<Utc>,
 }
@@ -81,24 +84,24 @@ impl ConversationContext {
             last_active: now,
         }
     }
-    
+
     /// Create a new conversation in Incognito mode
     pub fn new_incognito(id: impl Into<String>) -> Self {
         let mut ctx = Self::new(id);
         ctx.mode = ConversationMode::Incognito;
         ctx
     }
-    
+
     /// Update last_active timestamp to now
     pub fn touch(&mut self) {
         self.last_active = Utc::now();
     }
-    
+
     /// Check if this conversation is in Persist mode
     pub fn is_persist(&self) -> bool {
         self.mode == ConversationMode::Persist
     }
-    
+
     /// Check if this conversation is in Incognito mode
     pub fn is_incognito(&self) -> bool {
         self.mode == ConversationMode::Incognito
@@ -116,9 +119,18 @@ mod tests {
 
     #[test]
     fn test_conversation_mode_from_str() {
-        assert_eq!("persist".parse::<ConversationMode>().unwrap(), ConversationMode::Persist);
-        assert_eq!("incognito".parse::<ConversationMode>().unwrap(), ConversationMode::Incognito);
-        assert_eq!("PERSIST".parse::<ConversationMode>().unwrap(), ConversationMode::Persist);
+        assert_eq!(
+            "persist".parse::<ConversationMode>().unwrap(),
+            ConversationMode::Persist
+        );
+        assert_eq!(
+            "incognito".parse::<ConversationMode>().unwrap(),
+            ConversationMode::Incognito
+        );
+        assert_eq!(
+            "PERSIST".parse::<ConversationMode>().unwrap(),
+            ConversationMode::Persist
+        );
         assert!("invalid".parse::<ConversationMode>().is_err());
     }
 
@@ -144,10 +156,10 @@ mod tests {
     fn test_conversation_context_touch() {
         let mut ctx = ConversationContext::new("test-789");
         let original_time = ctx.last_active;
-        
+
         std::thread::sleep(std::time::Duration::from_millis(10));
         ctx.touch();
-        
+
         assert!(ctx.last_active > original_time);
     }
 }

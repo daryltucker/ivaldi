@@ -117,8 +117,9 @@ def generate_large_python_file(num_functions=50, lines_per_func=10):
 
 
 def main():
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    server_bin = os.path.join(repo_root, "target/debug/ivaldi-server")
+    # Target dir may be redirected by .cargo/config.toml
+    import _paths
+    server_bin = _paths.server_binary()
 
     if not os.path.exists(server_bin):
         print(f"{RED}Server binary not found at {server_bin}. Run 'cargo build' first.{RESET}")
@@ -127,6 +128,8 @@ def main():
     sandbox = tempfile.mkdtemp(prefix="ivaldi_tier4_")
     print(f"[T4] Sandbox: {sandbox}")
 
+    # Opened in the project, as a real client does: ./ is the launch
+    # directory and tool paths outside it are refused.
     process = subprocess.Popen(
         [server_bin],
         stdin=subprocess.PIPE,
@@ -134,6 +137,7 @@ def main():
         stderr=subprocess.PIPE,
         text=True,
         bufsize=0,
+        cwd=sandbox,
     )
 
     def rpc(method, params, req_id):
@@ -173,37 +177,44 @@ def main():
         else:
             log_fail(f"write_file failed: {res}")
 
-        # ── TEST 2: Edit with grep (multiple occurrences) ──────
-        print(f"\n{YELLOW}[T4.E2] Editing file: renaming 'process_item' → 'handle_item'...{RESET}")
+        # ── TEST 2: Edit ONE function by query in a 500+ line file ──
+        # `grep` matches exactly one line by contract; 50 `def process_item_N`
+        # lines are an ambiguity refusal, not an edit. The realistic session is
+        # a byte-exact element edit inside a class (the span starts after the
+        # indent; the replacement is written exactly as read_file would show it).
+        print(f"\n{YELLOW}[T4.E2] Editing function process_item_7 by query...{RESET}")
+        new_body = (
+            "def process_item_7(self, item: Dict) -> Optional[Dict]:\n"
+            "        \"\"\"Process item 7 — rewritten by the agent.\"\"\"\n"
+            "        return self.handle_item_7(item)"
+        )
         res = rpc("tools/call", {
             "name": "edit_file",
             "arguments": {
                 "path": target_file,
-                "grep": "def process_item_",
-                "replacement": "def handle_item_",
-                "overwrite": True,
+                "query": '.functions[] | select(.name == "process_item_7")',
+                "replacement": new_body,
             }
         }, 2)
 
-        if res and "error" not in res:
+        if res and "error" not in res and "\"isError\":true" not in json.dumps(res):
             edited = open(target_file).read()
-            handle_count = edited.count("def handle_item_")
-            process_count = edited.count("def process_item_")
-            if handle_count > 0:
-                log_pass(f"edit_file: {handle_count} functions renamed")
+            if "    def process_item_7(self, item: Dict) -> Optional[Dict]:\n        \"\"\"Process item 7 — rewritten by the agent.\"\"\"\n        return self.handle_item_7(item)\n" in edited \
+                    and edited.count("def process_item_") == 50 \
+                    and "def process_item_6(" in edited and "def process_item_8(" in edited:
+                log_pass("edit_file: one method replaced byte-exact inside the class, 49 untouched")
             else:
-                log_fail(f"No renames happened. 'process_item_' count: {process_count}")
+                log_fail("edit_file: element edit did not land byte-exact")
         else:
             log_fail(f"edit_file failed: {res}")
-
         # ── TEST 3: Read file with line range ──────────────────
         print(f"\n{YELLOW}[T4.E3] Reading file with line range (lines 10-30)...{RESET}")
         res = rpc("tools/call", {
             "name": "read_file",
             "arguments": {
                 "path": target_file,
-                "start_line": 10,
-                "end_line": 30,
+                "from_line": 10,
+                "to_line": 30,
             }
         }, 3)
 
@@ -216,19 +227,17 @@ def main():
         print(f"\n{YELLOW}[T4.E4] Undoing the edit...{RESET}")
         res = rpc("tools/call", {
             "name": "undo",
-            "arguments": {"path": sandbox}
+            "arguments": {}
         }, 4)
 
-        if res and "error" not in res:
+        if res and "error" not in res and os.path.exists(target_file):
             restored = open(target_file).read()
-            if "def process_item_" in restored and "def handle_item_" not in restored:
-                log_pass("undo: file fully restored to original state")
-            elif "def process_item_" in restored:
-                log_pass("undo: partial restoration (some renames reverted)")
+            if restored == large_content:
+                log_pass("undo: file restored byte-exact to the pre-edit state")
             else:
                 log_fail("undo: file was not restored correctly")
         else:
-            log_fail(f"undo failed: {res}")
+            log_fail(f"undo failed or removed the file: {res}")
 
         # ── TEST 5: Write a 2000+ line file (truncation test) ─
         print(f"\n{YELLOW}[T4.E5] Writing a 2000+ line file for truncation test...{RESET}")

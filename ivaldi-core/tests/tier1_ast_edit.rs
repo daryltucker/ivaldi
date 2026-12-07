@@ -3,11 +3,11 @@
 //! PHILOSOPHY: Test basic assumptions. Prove everything from ground up.
 //! No fancy roundtrip validation - just direct file content verification.
 
-use ivaldi_core::mutate::{Mutator, WriteFileArgs, EditFileArgs};
+use ivaldi_core::mutate::{EditFileArgs, Mutator, WriteFileArgs};
 use ivaldi_core::undo::Journal;
 
-use tempfile::tempdir;
 use std::fs;
+use tempfile::tempdir;
 
 /// **TRUTH**: AST-based editing can replace a Rust function by name
 #[tokio::test]
@@ -29,11 +29,13 @@ async fn test_ast_selector_replaces_rust_function() {
     // Edit via AST selector
     let selector = ".functions[] | select(.name == \"old\")".to_string(); // AST selector string directly
     let replacement = "fn new() { 99 }".to_string();
-    
+
     let edit_args = EditFileArgs {
+        anchor: None,
         path: file.clone(),
         replacement,
         query: Some(selector),
+        section: None,
         grep: None,
         from_line: None,
         to_line: None,
@@ -44,9 +46,18 @@ async fn test_ast_selector_replaces_rust_function() {
     // VERIFY: old replaced, keep preserved
     assert!(result.is_success(), "Edit failed: {:?}", result.error);
     let final_content = fs::read_to_string(&file).unwrap();
-    assert!(final_content.contains("fn new() { 99 }"), "Replacement not found");
-    assert!(final_content.contains("fn keep() { 2 }"), "Existing function lost");
-    assert!(!final_content.contains("fn old()"), "Old function still present");
+    assert!(
+        final_content.contains("fn new() { 99 }"),
+        "Replacement not found"
+    );
+    assert!(
+        final_content.contains("fn keep() { 2 }"),
+        "Existing function lost"
+    );
+    assert!(
+        !final_content.contains("fn old()"),
+        "Old function still present"
+    );
 }
 
 /// **TRUTH**: Grep-based editing can replace a single matching line
@@ -66,9 +77,11 @@ async fn test_grep_selector_replaces_exact_line() {
     Mutator::write_file(dir.path(), args, &journal);
 
     let edit_args = EditFileArgs {
+        anchor: None,
         path: file.clone(),
         replacement: "REPLACED".to_string(),
         query: None,
+        section: None,
         grep: Some("target line".to_string()),
         from_line: None,
         to_line: None,
@@ -80,7 +93,6 @@ async fn test_grep_selector_replaces_exact_line() {
     let final_content = fs::read_to_string(&file).unwrap();
     assert_eq!(final_content, "line 1\nREPLACED\nline 3\n");
 }
-
 
 /// **TRUTH**: Line-based editing can replace a specific range
 #[tokio::test]
@@ -99,9 +111,11 @@ async fn test_line_range_selector_replaces_range() {
     Mutator::write_file(dir.path(), args, &journal);
 
     let edit_args = EditFileArgs {
+        anchor: None,
         path: file.clone(),
         replacement: "REPLACED_2_3".to_string(),
         query: None,
+        section: None,
         grep: None,
         from_line: Some(2),
         to_line: Some(3),
@@ -131,9 +145,11 @@ async fn test_ast_selector_not_found_returns_error() {
     Mutator::write_file(dir.path(), args, &journal);
 
     let edit_args = EditFileArgs {
+        anchor: None,
         path: file.clone(),
         replacement: "fn new() {}".to_string(),
         query: Some(".functions[] | select(.name == \"nonexistent\")".to_string()),
+        section: None,
         grep: None,
         from_line: None,
         to_line: None,
@@ -141,9 +157,12 @@ async fn test_ast_selector_not_found_returns_error() {
     };
     let result = Mutator::edit_file(dir.path(), edit_args, &journal).await;
 
-    assert!(!result.is_success(), "Should fail when selector finds nothing");
+    assert!(
+        !result.is_success(),
+        "Should fail when selector finds nothing"
+    );
     assert!(result.error.is_some());
-    
+
     // VERIFY: Original file unchanged
     let final_content = fs::read_to_string(&file).unwrap();
     assert_eq!(final_content, original);
@@ -167,9 +186,11 @@ async fn test_grep_multiple_matches_returns_error() {
     Mutator::write_file(dir.path(), args, &journal);
 
     let edit_args = EditFileArgs {
+        anchor: None,
         path: file.clone(),
         replacement: "REPLACED".to_string(),
         query: None,
+        section: None,
         grep: Some("match".to_string()),
         from_line: None,
         to_line: None,
@@ -178,7 +199,7 @@ async fn test_grep_multiple_matches_returns_error() {
     let result = Mutator::edit_file(dir.path(), edit_args, &journal).await;
 
     assert!(!result.is_success(), "Should fail on ambiguous grep");
-    
+
     // VERIFY: Original file unchanged
     let final_content = fs::read_to_string(&file).unwrap();
     assert_eq!(final_content, original);
@@ -202,9 +223,11 @@ async fn test_line_range_invalid_returns_error() {
 
     // Try to edit lines 2-5 when file only has 2 lines
     let edit_args = EditFileArgs {
+        anchor: None,
         path: file.clone(),
         replacement: "REPLACED".to_string(),
         query: None,
+        section: None,
         grep: None,
         from_line: Some(2),
         to_line: Some(5),
@@ -213,7 +236,7 @@ async fn test_line_range_invalid_returns_error() {
     let result = Mutator::edit_file(dir.path(), edit_args, &journal).await;
 
     assert!(!result.is_success(), "Should fail when range exceeds file");
-    
+
     // VERIFY: Original file unchanged
     let final_content = fs::read_to_string(&file).unwrap();
     assert_eq!(final_content, original);
@@ -246,7 +269,7 @@ fn test_write_default_fails_on_existing() {
         append: false,
     };
     let result2 = Mutator::write_file(dir.path(), args_default, &journal);
-    
+
     // VERIFY: It failed with WriteCollision
     assert!(result2.is_error, "Should fail on collision by default");
     match result2.error {

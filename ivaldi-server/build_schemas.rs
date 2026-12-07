@@ -12,7 +12,25 @@
 /// This is applied at build time to produce clean schemas that work with
 /// all providers (Gemini, Claude, OpenAI, OpenCode, local models).
 pub fn normalize_schema(schema: &mut serde_json::Value) {
-    // First, flatten top-level oneOf/allOf/anyOf (before other normalizations)
+    // Inline every `$ref` to a definition first: a described enum or
+    // union field is served by schemars as `{description, allOf: [{$ref}]}`,
+    // a shape clients resolve badly — one stringified an array argument
+    // against it (append_to_section.section) and the schema test could
+    // not see git_read's action enum through it. After this pass the
+    // served schema has no `$ref` and no `definitions`.
+    let definitions = schema
+        .get("definitions")
+        .and_then(|d| d.as_object())
+        .cloned()
+        .unwrap_or_default();
+    if !definitions.is_empty() {
+        inline_refs(schema, &definitions, 0);
+        if let Some(obj) = schema.as_object_mut() {
+            obj.remove("definitions");
+        }
+    }
+
+    // Then flatten a top-level oneOf/allOf/anyOf (before other normalizations)
     flatten_top_level_union(schema);
 
     if let Some(obj) = schema.as_object_mut() {
@@ -87,6 +105,76 @@ pub fn normalize_schema(schema: &mut serde_json::Value) {
         if let Some(items) = obj.get_mut("items") {
             normalize_schema(items);
         }
+    }
+}
+
+/// Replace every `$ref` to `#/definitions/<name>` with the definition's
+/// body. A wrapper of the form `{description, allOf: [{$ref}]}` becomes
+/// the definition with the wrapper's description (the field's own text
+/// wins over the type's). Recurses through properties, items and unions;
+/// `depth` guards against a self-referential definition.
+fn inline_refs(
+    schema: &mut serde_json::Value,
+    definitions: &serde_json::Map<String, serde_json::Value>,
+    depth: usize,
+) {
+    if depth > 16 {
+        return;
+    }
+    let Some(obj) = schema.as_object_mut() else { return };
+
+    // A bare `$ref`.
+    if let Some(name) = obj.get("$ref").and_then(|r| r.as_str()).and_then(|r| r.strip_prefix("#/definitions/")).map(str::to_string) {
+        if let Some(def) = definitions.get(&name) {
+            let description = obj.get("description").cloned();
+            let mut replacement = def.clone();
+            if let (Some(d), Some(r)) = (description, replacement.as_object_mut()) {
+                r.insert("description".to_string(), d);
+            }
+            *schema = replacement;
+            inline_refs(schema, definitions, depth + 1);
+        }
+        return;
+    }
+
+    // `allOf: [{$ref}]` — schemars' wrapper for a described named type.
+    let single_ref = obj
+        .get("allOf")
+        .and_then(|a| a.as_array())
+        .filter(|a| a.len() == 1)
+        .and_then(|a| a[0].get("$ref"))
+        .and_then(|r| r.as_str())
+        .and_then(|r| r.strip_prefix("#/definitions/"))
+        .map(str::to_string);
+    if let Some(name) = single_ref {
+        if let Some(def) = definitions.get(&name) {
+            let description = obj.get("description").cloned();
+            let mut replacement = def.clone();
+            if let (Some(d), Some(r)) = (description, replacement.as_object_mut()) {
+                r.insert("description".to_string(), d);
+            }
+            *schema = replacement;
+            inline_refs(schema, definitions, depth + 1);
+        }
+        return;
+    }
+
+    for key in ["properties", "definitions"] {
+        if let Some(map) = obj.get_mut(key).and_then(|p| p.as_object_mut()) {
+            for (_, child) in map.iter_mut() {
+                inline_refs(child, definitions, depth + 1);
+            }
+        }
+    }
+    for key in ["allOf", "anyOf", "oneOf"] {
+        if let Some(arr) = obj.get_mut(key).and_then(|a| a.as_array_mut()) {
+            for item in arr {
+                inline_refs(item, definitions, depth + 1);
+            }
+        }
+    }
+    if let Some(items) = obj.get_mut("items") {
+        inline_refs(items, definitions, depth + 1);
     }
 }
 

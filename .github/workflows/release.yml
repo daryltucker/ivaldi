@@ -14,6 +14,10 @@ jobs:
     name: Build Release
     runs-on: ${{ matrix.os }}
     strategy:
+      # The four targets are independent. Let each one finish so a failure on
+      # one shows every failure at once instead of cancelling three healthy
+      # builds; publish-release still needs all four.
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -39,11 +43,25 @@ jobs:
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
       with:
+        # Pinned, not `stable`: a published binary is a function of the tag,
+        # not of whatever the runner had that week. This is the toolchain the
+        # release gate ran on; raise it only after the full gate is green on
+        # the new one locally.
+        toolchain: 1.99.1
         targets: ${{ matrix.target }}
     - name: Install system dependencies
       if: matrix.os == 'ubuntu-latest'
       shell: bash
       run: |
+        # The arm64 cross-build needs the target-arch libsystemd and OpenSSL
+        # (the systemd crate links libsystemd; git2/libssh2/native-tls link
+        # OpenSSL, none of them vendored), so arm64 must be a foreign
+        # architecture served from ports.ubuntu.com. Multi-Arch: same packages
+        # (libgcc-s1, libc6, …) must be one version across architectures; when
+        # the runner image ships newer amd64 builds than ports has for arm64,
+        # apt reconciles by DOWNGRADING the host copies and `-y` alone refuses
+        # (exit 100, "Packages were downgraded"). On a throwaway runner that
+        # downgrade is harmless, so it is allowed explicitly.
         if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
           sudo dpkg --add-architecture arm64
           
@@ -64,7 +82,7 @@ jobs:
           echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports $OS_CODENAME-security main restricted universe multiverse" | sudo tee -a /etc/apt/sources.list.d/arm64-ports.list
           
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libsystemd-dev:arm64 libssl-dev:arm64 libsystemd-dev libssl-dev
+          sudo apt-get install -y --allow-downgrades gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libsystemd-dev:arm64 libssl-dev:arm64 libsystemd-dev libssl-dev
         else
           sudo apt-get update && sudo apt-get install -y libsystemd-dev libssl-dev
         fi

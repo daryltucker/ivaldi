@@ -12,15 +12,15 @@
 //! - `Navigator` trait
 //! - `FindOptions` struct
 
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
-use crate::{IvaldiResponse, AdvisoryMessage, util}; 
+use crate::{AdvisoryMessage, IvaldiResponse, util};
 use ignore::WalkBuilder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 /// Arguments for the find_files tool
-/// 
+///
 /// **Behavior**: Searches for files matching a glob pattern.
 /// **Safety**:
 /// - Max depth: 5 (prevents infinite recursion).
@@ -30,30 +30,31 @@ use serde::{Deserialize, Serialize};
 ///   **Usage**:
 ///   Use to locate files when you don't know the exact path.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FindFilesArgs {
     /// The root directory to search in (default: ".")
     #[serde(default = "default_root")]
     pub path: PathBuf,
-    
+
     /// Glob pattern to match (e.g., "*.rs", "target/**/lib.rs")
     pub pattern: String,
 
     /// Maximum depth to traverse (default: 5)
     #[serde(default = "default_max_depth")]
     pub max_depth: usize, // Changed from Option to direct usize with default
-    
+
     /// Maximum number of entries to return (default: 100)
     #[serde(default = "default_max_entries")]
     pub max_entries: usize,
-    
+
     /// Timeout in milliseconds (default: 2000)
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
-    
+
     /// Whether to evaluate and restrict based on .gitignore (default: false)
     #[serde(default = "default_false")]
     pub enable_gitignore: bool,
-    
+
     /// Whether to respect .agentignore (default: true)
     /// .agentignore is a signal-to-noise filter, not a security boundary.
     /// Agents can bypass it with `respect_agentignore: false`.
@@ -62,12 +63,24 @@ pub struct FindFilesArgs {
 }
 
 // Defaults for Serde
-fn default_root() -> PathBuf { PathBuf::from(".") }
-fn default_max_depth() -> usize { 5 }
-fn default_max_entries() -> usize { 100 }
-fn default_timeout_ms() -> u64 { 2000 }
-fn default_true() -> bool { true }
-fn default_false() -> bool { false }
+fn default_root() -> PathBuf {
+    PathBuf::from(".")
+}
+fn default_max_depth() -> usize {
+    5
+}
+fn default_max_entries() -> usize {
+    100
+}
+fn default_timeout_ms() -> u64 {
+    2000
+}
+fn default_true() -> bool {
+    true
+}
+fn default_false() -> bool {
+    false
+}
 
 /// Metadata for a matched file
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -85,10 +98,39 @@ pub struct FsNavigator;
 
 impl Navigator for FsNavigator {
     fn find_files(args: FindFilesArgs) -> IvaldiResponse<Vec<FileMatch>> {
+        use crate::error::IvaldiError;
         let start_time = Instant::now();
         let timeout = Duration::from_millis(args.timeout_ms);
         let max_entries = args.max_entries;
         let max_depth = args.max_depth;
+
+        // A root that is not there, or a glob that does not parse, is a
+        // wrong input and is refused as one. Both used to come back as an
+        // empty success — a typo in the path or pattern looked exactly like
+        // "nothing matches", and a malformed glob
+        // silently fell back to substring matching.
+        if !args.path.exists() {
+            return IvaldiResponse::from_error(IvaldiError::FileNotFound(args.path));
+        }
+        if !args.path.is_dir() {
+            return IvaldiResponse::from_error(IvaldiError::InvalidArgument(format!(
+                "{} is a file, not a directory; find_files searches under a directory",
+                args.path.display()
+            )));
+        }
+        let glob = if args.pattern.is_empty() || args.pattern == "*" {
+            None
+        } else {
+            match glob::Pattern::new(&args.pattern) {
+                Ok(g) => Some(g),
+                Err(e) => {
+                    return IvaldiResponse::from_error(IvaldiError::InvalidArgument(format!(
+                        "pattern {:?} is not a valid glob: {} (position {})",
+                        args.pattern, e.msg, e.pos
+                    )));
+                }
+            }
+        };
 
         let mut walker = WalkBuilder::new(&args.path);
         walker
@@ -102,11 +144,9 @@ impl Navigator for FsNavigator {
         let mut matches = Vec::new();
         let mut truncated = false;
         let mut timed_out = false;
-        
-        let glob = glob::Pattern::new(&args.pattern).ok();
 
         for result in walker.build() {
-             if start_time.elapsed() > timeout {
+            if start_time.elapsed() > timeout {
                 timed_out = true;
                 break;
             }
@@ -117,30 +157,33 @@ impl Navigator for FsNavigator {
 
             if let Ok(entry) = result {
                 let path = entry.path();
-                if entry.depth() == 0 { continue; }
+                if entry.depth() == 0 {
+                    continue;
+                }
 
-                // Pattern Matching Logic
-                let matches_pattern = if args.pattern.is_empty() || args.pattern == "*" {
-                    true
-                } else if let Some(ref g) = glob {
-                    g.matches_path(path) || 
-                    path.file_name().map(|n| g.matches_path(std::path::Path::new(n))).unwrap_or(false)
-                } else {
-                    let path_str = path.to_string_lossy();
-                    path_str.contains(&args.pattern) || 
-                    path.file_name().map(|n| n.to_string_lossy().contains(&args.pattern)).unwrap_or(false)
+                // Pattern Matching Logic: the glob against the whole path
+                // or the file name alone (`*.rs` means "any .rs file").
+                let matches_pattern = match &glob {
+                    None => true,
+                    Some(g) => {
+                        g.matches_path(path)
+                            || path
+                                .file_name()
+                                .map(|n| g.matches_path(std::path::Path::new(n)))
+                                .unwrap_or(false)
+                    }
                 };
 
                 if matches_pattern {
-                     let metadata = entry.metadata().ok();
-                     let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
-                     let is_dir = metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+                    let metadata = entry.metadata().ok();
+                    let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+                    let is_dir = metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false);
 
-                     matches.push(FileMatch {
-                         path: path.to_path_buf(),
-                         is_dir,
-                         size,
-                     });
+                    matches.push(FileMatch {
+                        path: path.to_path_buf(),
+                        is_dir,
+                        size,
+                    });
                 }
             }
         }
@@ -148,19 +191,17 @@ impl Navigator for FsNavigator {
         let mut response = IvaldiResponse::success(matches);
 
         if truncated {
-            response = response.with_advisory(
-                AdvisoryMessage::tool_info(
-                    format!("Search truncated at {} results. Please refine query.", max_entries)
-                )
-            );
+            response = response.with_advisory(AdvisoryMessage::tool_info(format!(
+                "Search truncated at {} results. Please refine query.",
+                max_entries
+            )));
         }
 
         if timed_out {
-             response = response.with_advisory(
-                AdvisoryMessage::tool_warn(
-                    format!("Search timed out after {:?}. Results may be incomplete.", timeout)
-                )
-            );
+            response = response.with_advisory(AdvisoryMessage::tool_warn(format!(
+                "Search timed out after {:?}. Results may be incomplete.",
+                timeout
+            )));
         }
 
         response
@@ -178,14 +219,14 @@ mod tests {
         let dir = tempdir().unwrap();
         let file_path = dir.path().join("test_find.txt");
         fs::write(&file_path, "hello").unwrap();
-        
+
         // Simulate parsing from JSON (like MCP would)
         let json = serde_json::json!({
             "path": dir.path(),
             "pattern": "test_find.txt"
         });
         let args: FindFilesArgs = serde_json::from_value(json).unwrap();
-        
+
         let resp = FsNavigator::find_files(args);
         let results = resp.content.unwrap();
         assert!(!results.is_empty(), "Should find the file");
@@ -196,7 +237,7 @@ mod tests {
     fn test_find_files_glob() {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("find_me.rs"), "").unwrap();
-        
+
         let json = serde_json::json!({
             "path": dir.path(),
             "pattern": "*.rs"

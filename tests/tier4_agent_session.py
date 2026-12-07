@@ -78,8 +78,9 @@ def create_project_structure(sandbox):
 
 
 def main():
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    server_bin = os.path.join(repo_root, "target/debug/ivaldi-server")
+    # Target dir may be redirected by .cargo/config.toml
+    import _paths
+    server_bin = _paths.server_binary()
 
     if not os.path.exists(server_bin):
         print(f"{RED}Server binary not found at {server_bin}. Run 'cargo build' first.{RESET}")
@@ -90,6 +91,8 @@ def main():
     project_files = create_project_structure(sandbox)
     print(f"    Created {len(project_files)} files")
 
+    # Opened in the project, as a real client does: ./ is the launch
+    # directory and tool paths outside it are refused.
     process = subprocess.Popen(
         [server_bin],
         stdin=subprocess.PIPE,
@@ -97,6 +100,7 @@ def main():
         stderr=subprocess.PIPE,
         text=True,
         bufsize=0,
+        cwd=sandbox,
     )
 
     req_id = 0
@@ -155,7 +159,7 @@ def main():
         print(f"\n{YELLOW}[T4.S3] list_dir: listing project root...{RESET}")
         res = rpc("tools/call", {
             "name": "list_dir",
-            "arguments": {"path": sandbox}
+            "arguments": {}
         })
 
         if res and "error" not in str(res.get("error", "")):
@@ -191,11 +195,12 @@ def main():
                 "path": os.path.join(sandbox, "src/config.rs"),
                 "grep": "8080",
                 "replacement": "9090",
-                "overwrite": True,
             }
         })
 
-        if res and "error" not in str(res.get("error", "")):
+        # `overwrite` is not an edit_file argument; the server used to drop
+        # it silently. A refusal is result.isError, checked below.
+        if res and "error" not in str(res.get("error", "")) and not res.get("result", {}).get("isError"):
             content = open(os.path.join(sandbox, "src/config.rs")).read()
             if "9090" in content:
                 log_pass("edit_file: port changed from 8080 to 9090")
@@ -208,7 +213,7 @@ def main():
         print(f"\n{YELLOW}[T4.S6] undo: reverting port change...{RESET}")
         res = rpc("tools/call", {
             "name": "undo",
-            "arguments": {"path": sandbox}
+            "arguments": {}
         })
 
         if res and "error" not in str(res.get("error", "")):
@@ -250,7 +255,7 @@ def main():
             # Undo
             rpc("tools/call", {
                 "name": "undo",
-                "arguments": {"path": sandbox}
+                "arguments": {}
             })
 
         duration = time.time() - start

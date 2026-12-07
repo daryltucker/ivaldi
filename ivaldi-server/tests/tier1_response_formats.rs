@@ -17,7 +17,6 @@ fn test_mcp_initialize_success_format() {
         "capabilities": {"tools": {}}
     });
 
-
     // Format using MCP formatter
     let formatted = mcp::format_success_content(input_content.clone());
 
@@ -38,7 +37,6 @@ fn test_mcp_tools_list_success_format() {
         ]
     });
 
-
     // Format using MCP formatter
     let formatted = mcp::format_success_content(input_content.clone());
 
@@ -50,7 +48,6 @@ fn test_mcp_tools_list_success_format() {
 #[test]
 fn test_mcp_tool_call_success_format() {
     let input_content = json!({"stdout": "Hello World", "exit_code": 0});
-
 
     // Format using MCP formatter
     let formatted = mcp::format_success_content(input_content.clone());
@@ -71,7 +68,7 @@ fn test_mcp_tool_call_success_format() {
 #[test]
 fn test_mcp_error_format() {
     let error_detail = ErrorDetail {
-        code: "-32003".to_string(),
+        code: "policy_deny".to_string(),
         message: "Permission denied".to_string(),
         hint: None,
         context: None,
@@ -85,10 +82,10 @@ fn test_mcp_error_format() {
         "isError": true,
         "content": [{
             "type": "text",
-            "text": "Error [-32003]: Permission denied"
+            "text": "Error [policy_deny]: Permission denied"
         }],
         "error": {
-            "code": "-32003",
+            "code": "policy_deny",
             "message": "Permission denied"
         }
     });

@@ -1,7 +1,9 @@
-pub mod types;
-pub mod manager;
 pub mod conversation;
+pub mod manager;
+pub mod scope;
+pub mod types;
 
-pub use types::{Session, SessionMetadata};
+pub use conversation::{ConversationContext, ConversationMode};
 pub use manager::SessionManager;
-pub use conversation::{ConversationMode, ConversationContext};
+pub use scope::PathScope;
+pub use types::{Session, SessionMetadata};

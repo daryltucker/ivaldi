@@ -1,9 +1,8 @@
-use ivaldi_core::mutate::{Mutator, WriteFileArgs, EditFileArgs, RenameSymbolArgs};
+use ivaldi_core::mutate::{EditFileArgs, Mutator, RenameSymbolArgs, WriteFileArgs};
 
 use ivaldi_core::undo::{Journal, Undoer};
-use tempfile::TempDir;
 use std::fs;
-
+use tempfile::TempDir;
 
 #[tokio::test]
 async fn test_simulation_refactoring_workflow() {
@@ -11,17 +10,18 @@ async fn test_simulation_refactoring_workflow() {
     let temp = TempDir::new().unwrap();
     let root = temp.path();
     let journal = Journal::open(root.join("journal.jsonl")).unwrap();
-    
+
     // Create 3 interconnected files
     let file_a = root.join("mod_a.rs");
     let file_b = root.join("mod_b.rs");
     let file_main = root.join("main.rs");
-    
+
     // Initial content
     let content_a = "pub struct OldName { id: u32 }";
     let content_b = "use crate::mod_a::OldName;\nfn process(o: OldName) {}";
-    let content_main = "mod mod_a;\nmod mod_b;\nuse mod_a::OldName;\nfn main() { let _ = OldName { id: 1 }; }";
-    
+    let content_main =
+        "mod mod_a;\nmod mod_b;\nuse mod_a::OldName;\nfn main() { let _ = OldName { id: 1 }; }";
+
     // Helper to write
     let write = |path: &std::path::PathBuf, content: &str| {
         let args = WriteFileArgs {
@@ -33,38 +33,48 @@ async fn test_simulation_refactoring_workflow() {
         let res = Mutator::write_file(root, args, &journal);
         assert!(res.is_success(), "Failed to setup file {:?}", path);
     };
-    
+
     write(&file_a, content_a);
     write(&file_b, content_b);
     write(&file_main, content_main);
-    
+
     // 2. The Refactoring (OldName -> NewName)
     // Agent reads files (skipped here, assume agent has context)
-    
+
     // Edit A
     let edit_a = EditFileArgs {
+        anchor: None,
         path: file_a.clone(),
         replacement: "pub struct NewName { id: u32 }".to_string(),
         query: None,
+        section: None,
         grep: Some("pub struct OldName".to_string()),
-        from_line: None, to_line: None,
+        from_line: None,
+        to_line: None,
         preview: false,
     };
-    assert!(Mutator::edit_file(root, edit_a, &journal).await.is_success());
-    
+    assert!(
+        Mutator::edit_file(root, edit_a, &journal)
+            .await
+            .is_success()
+    );
+
     // Edit B
     let _edit_b = EditFileArgs {
+        anchor: None,
         path: file_b.clone(),
         replacement: "use crate::mod_a::NewName;\nfn process(o: NewName) {}".to_string(),
         // Simulating a full file rewrite for simplicity in this step, or surgical edits?
         // Let's do surgical to be cool.
         // Actually, grep replace of "OldName" might be dangerous globally, but fine here.
-        query: None, 
+        query: None,
+        section: None,
         grep: Some("OldName".to_string()), // Matches line 1
-        from_line: None, to_line: None,
+        from_line: None,
+        to_line: None,
         preview: false,
     };
-    // Wait, grep only replaces ONE line. file_b has 2 occurrences? 
+    // Wait, grep only replaces ONE line. file_b has 2 occurrences?
     // "use ... OldName" and "fn ... OldName".
     // ivaldi edit matches *one* line. Multiline grep not supported yet?
     // Let's use string replacement on full content for B to simulate "smart agent" doing whole file.
@@ -76,7 +86,7 @@ async fn test_simulation_refactoring_workflow() {
         append: false,
     };
     assert!(Mutator::write_file(root, write_b, &journal).is_success());
-    
+
     // Edit Main
     let content_main_new = content_main.replace("OldName", "NewName");
     let write_main = WriteFileArgs {
@@ -86,22 +96,22 @@ async fn test_simulation_refactoring_workflow() {
         append: false,
     };
     assert!(Mutator::write_file(root, write_main, &journal).is_success());
-    
+
     // 3. Verify Consistency
     assert!(fs::read_to_string(&file_a).unwrap().contains("NewName"));
     assert!(fs::read_to_string(&file_b).unwrap().contains("NewName"));
     assert!(fs::read_to_string(&file_main).unwrap().contains("NewName"));
-    
+
     assert!(!fs::read_to_string(&file_a).unwrap().contains("OldName"));
-    
+
     // 4. UNDO STACK (The real test)
     // We did: Write A, Write B, Write Main (after setup). 3 ops.
     // Undo 3 times.
-    
+
     assert!(Undoer::undo_last(root, &journal).is_success()); // Undo Main
     assert!(Undoer::undo_last(root, &journal).is_success()); // Undo B
     assert!(Undoer::undo_last(root, &journal).is_success()); // Undo A (Edit)
-    
+
     // Verify Restoration
     assert_eq!(fs::read_to_string(&file_a).unwrap(), content_a);
     assert_eq!(fs::read_to_string(&file_b).unwrap(), content_b);
@@ -132,7 +142,7 @@ fn main() {
         old_name: "old_function_name".to_string(),
         new_name: "new_function_name".to_string(),
         symbol_type: Some("function".to_string()),
-        scope: Some("file".to_string()),
+        scope: Some(ivaldi_core::mutate::RenameScope::File),
     };
 
     let journal = Journal::open(root.join("journal.jsonl"))?;
@@ -144,7 +154,10 @@ fn main() {
 
     // Verify the result
     assert_eq!(result.files_modified, 1);
-    assert_eq!(result.symbols_renamed, 1);
+    // The true site count: the definition and the call in `main`. The old
+    // value (1) was the number of named elements, which under-reported
+    // what changed.
+    assert_eq!(result.symbols_renamed, 2);
 
     // Verify the file content was updated
     let updated_content = fs::read_to_string(&test_file)?;

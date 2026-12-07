@@ -4,12 +4,13 @@
 #   Core library containing types, traits, and business logic for ivaldi-mcp.
 #   This crate is agnostic to interface (CLI or MCP) - pure logic only.
 #
-# ARCHITECTURE:
-#   response.rs  → IvaldiResponse, AdvisoryMessage, ErrorDetail
-#   file_ops.rs  → Find, list, read, create, write, edit, delete
-#   ast_edit.rs  → AST-based editing via vecq integration
-#   undo.rs      → Operation journal and undo stack
-#   .agentignore → noise-filter for agent file-walking
+# ARCHITECTURE (src/):
+#   response.rs, advisory.rs, error.rs → IvaldiResponse<T>, the advisory channel, errors
+#   navigate/, list/, observe/         → find, list, read / search / analyze (vecq-backed)
+#   mutate/, ast_edit/, markdown/      → write and edit by element, symbol, or section
+#   undo/                              → the operation journal and pre-edit backups
+#   session/, heuristics/, lifecycle/, wisdom.rs, policy.rs, config.rs, meta.rs, util/
+#   .agentignore handling              → noise-filter for agent file-walking
 #
 # PHILOSOPHY:
 #   - All operations return IvaldiResponse (never raw data)
@@ -18,12 +19,11 @@
 #   - Operations are journaled for undo
 #
 # KEY TYPES:
-#   IvaldiResponse<T>  → Result wrapper with advisory channel
-#   AdvisoryMessage    → Source (tool/server/adt), level, message, action
-#   FileTarget         → Path or AST node reference
-#   Operation          → Journaled operation for undo
+#   IvaldiResponse<T>  → Result wrapper with advisory channel and ui_diffs
+#   AdvisoryMessage    → Source (tool/server/adt), level, message
+#   IvaldiError        → Structured errors with codes and hints
 #
-# See: docs/PHILOSOPHY.md (Section 4: Third Channel)
+# See: docs/AGENTS.md (the agent contract), docs/ADVISORIES.md (the Third Channel).
 
 [package]
 name = "ivaldi-core"
@@ -31,7 +31,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-repository = "https://github.com/daryltucker/ivaldi"
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true

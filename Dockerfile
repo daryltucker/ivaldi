@@ -30,14 +30,17 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update && apt-get install -y ca-certificates
 
-WORKDIR /
 COPY --from=builder /app/target/release/ivaldi-server /usr/local/bin/ivaldi-server
 COPY --from=builder /app/target/release/ivaldi /usr/local/bin/ivaldi
+
+# `./` is the process cwd and IVALDI_ROOT is the ceiling every path must stay
+# inside, so the working directory must be inside it: with WORKDIR / the
+# server would refuse every call. Mount projects at /projects.
+WORKDIR /projects
 
 # Default environment variables
 ENV IVALDI_LOG=info
 ENV IVALDI_ROOT=/projects
-ENV IVALDI_API_KEY=""
 ENV IVALDI_CONFIG=""
 ENV IVALDI_VECDB_URL="http://localhost:8080"
 

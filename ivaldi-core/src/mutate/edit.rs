@@ -1,303 +1,358 @@
-use std::path::{Path, PathBuf};
-use std::fs;
-use vecdb_common::FileType;
+mod commit;
+mod support;
+use commit::commit_outcome;
+pub use support::{DIFF_ADVISORY_REF, agent_diff_advisory};
+use support::{
+    build_selector, cap_diff, diff_advisory, heuristic_advisories, rich_error_response,
+    site_advisories, unified_diff,
+};
+
+use super::types::{EditFileArgs, EditFilesArgs, WriteFileArgs};
+use super::write::write_file_as;
 use crate::IvaldiResponse;
+use crate::ast_edit::{ResolvedEdit, apply_edits, resolve_edit};
 use crate::error::IvaldiError;
-use crate::undo::Journal;
-use super::types::{EditFileArgs, EditFilesArgs, WriteFileArgs, EditPreview};
-use super::write::write_file;
+use crate::undo::{Journal, types::Provenance};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use vecdb_common::FileType;
 
 /// Edit a file surgically (The Scalpel).
-/// 
+///
 /// If `preview: true` is set in args, returns EditPreview with diff without applying changes.
 pub async fn edit_file(
     root: &Path,
     args: EditFileArgs,
     journal: &Journal,
 ) -> IvaldiResponse<serde_json::Value> {
-
     // 1. Read current content
     let content = match fs::read_to_string(&args.path) {
         Ok(c) => c,
         Err(e) => return IvaldiResponse::from_error(IvaldiError::Io(e)),
     };
 
-    // Determine selector
-    let selector = if let Some(q) = &args.query {
-            crate::ast_edit::EditSelector::Node(q.to_string())
-    } else if let Some(g) = &args.grep {
-            crate::ast_edit::EditSelector::Grep(g.to_string())
-    } else if let (Some(f), Some(t)) = (args.from_line, args.to_line) {
-            crate::ast_edit::EditSelector::Lines(f, t)
-    } else {
-            return IvaldiResponse::from_error(IvaldiError::InvalidArgument("Edit requires query, grep, or from_line/to_line".into()));
+    let selector = match build_selector(&args) {
+        Ok(s) => s,
+        Err(e) => return IvaldiResponse::from_error(e),
     };
 
     // 2. Perform Edit with Crime Scene error handling
     let file_type = FileType::from_path(&args.path);
-    let outcome = match crate::ast_edit::edit_content(&content, file_type, selector, &args.replacement).await {
-        Ok(o) => o,
-        Err(rich_error) => {
-            // Convert RichEditError to IvaldiResponse with Crime Scene advisory
-            return match rich_error {
-                crate::ast_edit::RichEditError::NoMatch(mut context) => {
-                    // Set the actual file path
-                    context.file_info.path = args.path.to_string_lossy().to_string();
-                    let mut response = IvaldiResponse::from_error(IvaldiError::Query("No nodes matched query".into()));
-                    response.advisory.push(context.to_advisory());
-                    response
-                },
-                crate::ast_edit::RichEditError::Ambiguous(mut context) => {
-                    // Set the actual file path
-                    context.file_info.path = args.path.to_string_lossy().to_string();
-                    let mut response = IvaldiResponse::from_error(IvaldiError::Query("Ambiguous edit: multiple nodes matched".into()));
-                    response.advisory.push(context.to_advisory());
-                    response
-                },
-                crate::ast_edit::RichEditError::InvalidLineRange(msg) => {
-                    IvaldiResponse::from_error(IvaldiError::InvalidArgument(msg))
-                },
-                crate::ast_edit::RichEditError::GrepNoMatch(mut context) => {
-                    // Set the actual file path
-                    context.file_info.path = args.path.to_string_lossy().to_string();
-                    let mut response = IvaldiResponse::from_error(IvaldiError::Query("No line matched grep pattern".into()));
-                    response.advisory.push(context.to_advisory());
-                    response
-                },
-                crate::ast_edit::RichEditError::GrepAmbiguous(mut context) => {
-                    // Set the actual file path
-                    context.file_info.path = args.path.to_string_lossy().to_string();
-                    let mut response = IvaldiResponse::from_error(IvaldiError::Query("Ambiguous edit: multiple lines matched grep pattern".into()));
-                    response.advisory.push(context.to_advisory());
-                    response
-                },
-                crate::ast_edit::RichEditError::MissingLineStart => {
-                    IvaldiResponse::from_error(IvaldiError::Internal("AST node missing line_start".into()))
-                },
-                crate::ast_edit::RichEditError::MissingLineEnd => {
-                    IvaldiResponse::from_error(IvaldiError::Internal("AST node missing line_end".into()))
-                },
-                crate::ast_edit::RichEditError::IndentationMismatch(repl, target) => {
-                    IvaldiResponse::from_error(IvaldiError::InvalidArgument(
-                        format!("Indentation mismatch: replacement has {} spaces, target has {} spaces. Write at indent 0 (tool shifts) or at exact target indent ({} spaces).", repl, target, target)
-                    ))
-                },
-                crate::ast_edit::RichEditError::Vecq(e) => {
-                    IvaldiResponse::from_error(IvaldiError::Query(format!("Vecq error: {}", e)))
-                },
-                crate::ast_edit::RichEditError::Anyhow(e) => {
-                    IvaldiResponse::from_error(IvaldiError::Internal(format!("Internal error: {}", e)))
-                },
-            };
-        }
-    };
-
-    let mut advisories = Vec::new();
-    for h in &outcome.heuristics_triggered {
-        let msg: String = match h.as_str() {
-            "indentation_healing" => "Surgical content was indented to match the target site's structural depth.".into(),
-            "anchor_trimming_leading" => "Leading anchor line detected and removed from replacement string.".into(),
-            "anchor_trimming_trailing" => "Trailing anchor line detected and removed from replacement string.".into(),
-            "grep_multi_line_replacement" => "NOTE: Grep matched 1 line but replacement has multiple lines. Only the matched line was replaced. Use 'from_line'/'to_line' or an AST query to replace multi-line blocks.".into(),
-            _ if h.starts_with("indentation_mismatch:") => {
-                // Parse: "indentation_mismatch:repl=N:target=M"
-                let details: String = h.chars().skip("indentation_mismatch:".len()).collect();
-                format!("Replacement indentation ({} spaces) differs from target site ({} spaces). Replacement was NOT re-indented.", 
-                    details.split(':').find_map(|p| p.strip_prefix("repl=")).unwrap_or("?"),
-                    details.split(':').find_map(|p| p.strip_prefix("target=")).unwrap_or("?"))
-            },
-            _ => "Surgery heuristic applied during edit.".into(),
+    let outcome =
+        match crate::ast_edit::edit_content(&content, file_type, selector, &args.replacement).await
+        {
+            Ok(o) => o,
+            Err(rich_error) => return rich_error_response(&args.path, rich_error),
         };
-        advisories.push(crate::AdvisoryMessage::tool_info(msg));
-    }
-
-    let path_display = args.path.display().to_string();
-    let final_content = outcome.content.clone();
-    
-    // === PREVIEW MODE ===
-    if args.preview {
-        let diff = similar::TextDiff::from_lines(&content, &final_content);
-        let unified_diff = diff.unified_diff()
-            .context_radius(3)
-            .header(&path_display, &path_display)
-            .to_string();
-        
-        // Count lines changed (simplified - count diff lines that are adds/removes)
-        let lines_changed = unified_diff.lines()
-            .filter(|l| l.starts_with('+') || l.starts_with('-'))
-            .count();
-        
-        let preview = EditPreview {
-            path: args.path.clone(),
-            diff: unified_diff.clone(),
-            original_preview: content.chars().take(500).collect(),
-            modified_preview: final_content.chars().take(500).collect(),
-            lines_changed,
-            heuristics_triggered: outcome.heuristics_triggered.clone(),
-        };
-        
-        let mut response: IvaldiResponse<EditPreview> = IvaldiResponse::success(preview);
-        response.advisory.push(crate::AdvisoryMessage::tool_info(
-            "PREVIEW MODE: No changes written. Set preview:false to apply."
-        ));
-        response.advisory.extend(advisories);
-        
-        if !unified_diff.is_empty() {
-            response.ui_diffs.push(format!("```diff\n{}\n```", unified_diff));
-        }
-        
-        // Convert to generic Response for return
-        let generic_response = IvaldiResponse {
-            is_error: response.is_error,
-            content: response.content.map(|c| serde_json::to_value(c).unwrap_or(serde_json::Value::Null)),
-            ui_diffs: response.ui_diffs,
-            error: response.error,
-            advisory: response.advisory,
-        };
-        
-        return generic_response;
-    }
-
-    // === ACTUAL EDIT MODE ===
-    
-    // Construct WriteFileArgs
-    let write_args = WriteFileArgs {
-        path: args.path,
-        content: outcome.content,
-        overwrite: true, // ALWAYS overwrite here, as edit_file logic handles the merge
-        append: false,
-    };
-
-    let mut response = write_file(root, write_args, journal);
-    response.advisory.extend(advisories);
-    
-    // Generate Visual UI Diff (only if write_file didn't already produce one)
-    // write_file generates its own diff; we add one only if write_file's path didn't produce a diff
-    if response.ui_diffs.is_empty() {
-        let diff = similar::TextDiff::from_lines(&content, &final_content);
-        let unified_diff = diff.unified_diff().context_radius(3).header(&path_display, &path_display).to_string();
-        if !unified_diff.is_empty() {
-            response.ui_diffs.push(format!("```diff\n{}\n```", unified_diff));
-        }
-    }
-    
-    // Convert to generic Response for return
-    IvaldiResponse {
-        is_error: response.is_error,
-        content: response.content.map(|c| serde_json::to_value(c).unwrap_or(serde_json::Value::Null)),
-        ui_diffs: response.ui_diffs,
-        error: response.error,
-        advisory: response.advisory,
-    }
+    let provenance = Provenance::tool("edit_file")
+        .with_selector(outcome.selector_kinds())
+        .with_params(&args);
+    commit_outcome(
+        root,
+        args.path,
+        &content,
+        outcome,
+        args.preview,
+        journal,
+        provenance,
+    )
 }
 
-/// Transactional multi-file edit.
-/// Either all edits apply, or none (via rollback).
+/// Apply already-resolved edits to `path` (whose current bytes are
+/// `content`) through the same write/journal/diff/advisory path as
+/// `edit_file`, journaled as `tool` with `params` (the tool's arguments).
+/// Used by the semantic tools (toggle_checkbox, append_to_section) that
+/// resolve their own byte spans.
+pub fn apply_resolved(
+    root: &Path,
+    tool: &str,
+    params: serde_json::Value,
+    path: PathBuf,
+    content: &str,
+    edits: Vec<ResolvedEdit>,
+    journal: &Journal,
+) -> IvaldiResponse<serde_json::Value> {
+    let sites = edits.iter().map(|e| e.site()).collect();
+    let selector_kinds: Vec<&'static str> = edits.iter().map(|e| e.selector_kind).collect();
+    let (new_content, heuristics_triggered) = match apply_edits(content, edits) {
+        Ok(applied) => applied,
+        Err(rich_error) => return rich_error_response(&path, rich_error),
+    };
+    let outcome = crate::ast_edit::EditOutcome {
+        content: new_content,
+        heuristics_triggered,
+        sites,
+        selector_kinds,
+    };
+    let provenance = Provenance::tool(tool)
+        .with_selector(outcome.selector_kinds())
+        .with_params(&params);
+    commit_outcome(root, path, content, outcome, false, journal, provenance)
+}
+
+/// Transactional multi-file edit with resolve-then-apply semantics:
+///
+/// 1. RESOLVE: every selector is evaluated against the ORIGINAL buffer of its
+///    file — never a partially-edited one. Any failure refuses the whole
+///    batch before a single byte is written.
+/// 2. APPLY: per file, edits apply in one pass descending by offset, so an
+///    applied edit cannot shift the addressing of another. Overlapping edits
+///    are a hard error.
+/// 3. COMMIT: files are written with journal backing; a write failure rolls
+///    back the files already written. Each file is one undoable operation.
 pub async fn edit_files(
     root: &Path,
     args: EditFilesArgs,
     journal: &Journal,
 ) -> IvaldiResponse<Vec<PathBuf>> {
-    // PHASE 1: PREPARE (Read & Calculate New Content)
-    // We use a local cache to track the "working state" of files during the transaction.
-    // This allows multiple edits to the same file to build upon each other instead
-    // of overwriting each other.
-    let mut file_states: std::collections::HashMap<PathBuf, String> = std::collections::HashMap::new();
-    let mut original_states: std::collections::HashMap<PathBuf, String> = std::collections::HashMap::new();
-    let mut unique_paths = Vec::new();
+    // PREVIEW: the batch is atomic, so it is previewed whole or written whole.
+    // Each edit is an EditFileArgs and carries its own `preview`; it used to be
+    // ignored here, so an all-preview batch wrote every file and answered
+    // exactly like a preview. Mixed flags have no honest meaning — refuse.
+    let previews = args.edits.iter().filter(|e| e.preview).count();
+    if previews > 0 && previews < args.edits.len() {
+        let flagged: Vec<String> = args
+            .edits
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.preview)
+            .map(|(i, _)| format!("#{}", i + 1))
+            .collect();
+        return IvaldiResponse::error(
+            "invalid_arg",
+            format!(
+                "Batch mixes preview: true ({}) with preview: false. A batch applies atomically, so preview all of its edits or none. Nothing was written.",
+                flagged.join(", ")
+            ),
+        );
+    }
+    let preview = previews > 0;
 
-    for edit_arg in args.edits {
-        // Get the latest content (from cache if already touched, otherwise disk)
-        let content = if let Some(cached_content) = file_states.get(&edit_arg.path) {
-            cached_content.clone()
+    // PHASE 1: RESOLVE against original buffers
+    let mut originals: HashMap<PathBuf, String> = HashMap::new();
+    let mut resolved_by_file: HashMap<PathBuf, Vec<ResolvedEdit>> = HashMap::new();
+    let mut unique_paths: Vec<PathBuf> = Vec::new();
+    let mut heuristics_triggered: Vec<String> = Vec::new();
+    let mut sites: Vec<crate::ast_edit::EditSite> = Vec::new();
+
+    // `index` is 1-based: it only ever names an edit to a person ("edit #2"
+    // is the second edit). The 0-based loop index sent agents to fix the
+    // edit before the one that failed.
+    for (index, edit_arg) in (1..).zip(args.edits.iter()) {
+        let content = if let Some(existing) = originals.get(&edit_arg.path) {
+            existing.clone()
         } else {
             let disk_content = match fs::read_to_string(&edit_arg.path) {
                 Ok(c) => c,
-                Err(e) => return IvaldiResponse::error("read_error", format!("Failed to read {}: {}", edit_arg.path.display(), e)),
+                Err(e) => {
+                    return IvaldiResponse::error(
+                        "read_error",
+                        format!(
+                            "Edit #{} failed to read {}: {}. Nothing was written.",
+                            index,
+                            edit_arg.path.display(),
+                            e
+                        ),
+                    );
+                }
             };
             unique_paths.push(edit_arg.path.clone());
-            original_states.insert(edit_arg.path.clone(), disk_content.clone());
+            originals.insert(edit_arg.path.clone(), disk_content.clone());
             disk_content
         };
-        
-        // Selector logic
-        let selector = if let Some(q) = &edit_arg.query {
-                crate::ast_edit::EditSelector::Node(q.to_string())
-        } else if let Some(g) = &edit_arg.grep {
-                crate::ast_edit::EditSelector::Grep(g.to_string())
-        } else if let (Some(f), Some(t)) = (edit_arg.from_line, edit_arg.to_line) {
-                crate::ast_edit::EditSelector::Lines(f, t)
-        } else {
-                return IvaldiResponse::error("invalid_args", format!("Invalid args for {}: Selector required", edit_arg.path.display()));
+
+        let selector = match build_selector(edit_arg) {
+            Ok(s) => s,
+            Err(e) => {
+                return IvaldiResponse::error(
+                    "invalid_arg",
+                    format!(
+                        "Edit #{} ({}) invalid: {}. Nothing was written.",
+                        index,
+                        edit_arg.path.display(),
+                        e
+                    ),
+                );
+            }
         };
-        
-        // Apply Edit to the CURRENT state (could be already modified in this turn)
+
         let file_type = FileType::from_path(&edit_arg.path);
-        let outcome = match crate::ast_edit::edit_content(&content, file_type, selector, &edit_arg.replacement).await {
-            Ok(o) => o,
-            Err(e) => return IvaldiResponse::error("edit_error", format!("Failed to edit {}: {}", edit_arg.path.display(), e)),
-        };
-        
-        // Update cache for next possible edit on this path
-        file_states.insert(edit_arg.path.clone(), outcome.content);
+        match resolve_edit(&content, file_type, selector, &edit_arg.replacement).await {
+            Ok(resolved) => {
+                sites.push(resolved.site());
+                resolved_by_file
+                    .entry(edit_arg.path.clone())
+                    .or_default()
+                    .push(resolved);
+            }
+            Err(rich_error) => {
+                let mut response: IvaldiResponse<Vec<PathBuf>> =
+                    rich_error_response(&edit_arg.path, rich_error);
+                response.advisory.push(crate::AdvisoryMessage::tool_warn(format!(
+                    "Batch refused at edit #{}. ({}). Selectors resolve against the original files; nothing was written.",
+                    index,
+                    edit_arg.path.display()
+                )));
+                return response;
+            }
+        }
     }
-    
-    // Convert cached final states to WriteFileArgs
-    let mut prepared_writes = Vec::new();
+
+    // PHASE 2: APPLY per file (descending offsets, overlap check)
+    let mut new_contents: HashMap<PathBuf, String> = HashMap::new();
+    let mut kinds_by_file: HashMap<PathBuf, String> = HashMap::new();
+    for (path, edits) in &resolved_by_file {
+        let mut kinds: Vec<&str> = Vec::new();
+        for e in edits {
+            if !kinds.contains(&e.selector_kind) {
+                kinds.push(e.selector_kind);
+            }
+        }
+        kinds_by_file.insert(path.clone(), kinds.join(","));
+    }
     for path in &unique_paths {
-        if let Some(content) = file_states.get(path) {
-            prepared_writes.push(WriteFileArgs {
+        let original = originals
+            .get(path)
+            .expect("original recorded for every unique path");
+        let edits = resolved_by_file.remove(path).unwrap_or_default();
+        match apply_edits(original, edits) {
+            Ok((content, heuristics)) => {
+                heuristics_triggered.extend(heuristics);
+                new_contents.insert(path.clone(), content);
+            }
+            Err(rich_error) => {
+                let mut response: IvaldiResponse<Vec<PathBuf>> =
+                    rich_error_response(path, rich_error);
+                response
+                    .advisory
+                    .push(crate::AdvisoryMessage::tool_warn(format!(
+                        "Batch refused while combining edits to {}. Nothing was written.",
+                        path.display()
+                    )));
+                return response;
+            }
+        }
+    }
+
+    // One diff per changed file, original vs combined result.
+    let batch_diffs: Vec<String> = unique_paths
+        .iter()
+        .filter_map(|path| {
+            let (orig, new) = (originals.get(path)?, new_contents.get(path)?);
+            let diff = unified_diff(orig, new, &path.display().to_string());
+            (!diff.is_empty()).then(|| format!("```diff\n{}\n```", diff))
+        })
+        .collect();
+
+    // PREVIEW ends here: everything resolved and combined in memory, nothing
+    // written, nothing journaled. The agent asked to see the change, so the
+    // diff is addressed to it unconditionally — not heuristic-gated, and not
+    // tagged as the session-mode diff (edit_file's preview carries its diff in
+    // the content, which `diffs: never` never strips; this is the batch's
+    // equivalent).
+    if preview {
+        let mut response = IvaldiResponse::success(unique_paths.clone());
+        response.advisory.push(crate::AdvisoryMessage::tool_info(
+            "PREVIEW MODE: No changes written. Set preview:false on every edit to apply.",
+        ));
+        response
+            .advisory
+            .extend(heuristic_advisories(&heuristics_triggered));
+        response.advisory.extend(site_advisories(&sites));
+        if !batch_diffs.is_empty() {
+            let capped: Vec<String> = batch_diffs.iter().map(|d| cap_diff(d)).collect();
+            response
+                .advisory
+                .push(crate::AdvisoryMessage::tool_info(serde_json::json!({
+                    "note": "Preview: the change this batch would make. Nothing was written.",
+                    "diff": capped.join("\n"),
+                })));
+        }
+        response.ui_diffs = batch_diffs;
+        return response;
+    }
+
+    // PHASE 3: COMMIT (Write with Rollback)
+    let mut success_paths = Vec::new();
+    let mut undo_count = 0;
+    let mut validation_error = None;
+
+    for path in &unique_paths {
+        let content = new_contents
+            .get(path)
+            .expect("new content computed for every unique path");
+        // The event records this file's own edits, not the whole batch.
+        let own_edits: Vec<&EditFileArgs> = args.edits.iter().filter(|e| &e.path == path).collect();
+        let resp = write_file_as(
+            root,
+            WriteFileArgs {
                 path: path.clone(),
                 content: content.clone(),
                 overwrite: true,
                 append: false,
-            });
-        }
-    }
-    
-    // PHASE 2: COMMIT (Write with Rollback)
-    let mut success_paths = Vec::new();
-    let mut undo_count = 0;
-    let mut validation_error = None;
-    
-    for write_arg in prepared_writes {
-        let resp = write_file(root, write_arg, journal);
-        
+            },
+            journal,
+            Provenance::tool("edit_files")
+                .with_selector(kinds_by_file.get(path).cloned().unwrap_or_default())
+                .with_params(&own_edits),
+        );
+
         if resp.is_error {
-            // Write failed
             validation_error = Some(format!("Write failed: {:?}", resp.error));
             break;
         }
-        // Unwrap panic safe if status is not Error (content should be Some)
         if let Some(path) = resp.content {
             success_paths.push(path);
             undo_count += 1;
         } else {
-                validation_error = Some("Write succeeded but returned no path".to_string());
-                break;
+            validation_error = Some("Write succeeded but returned no path".to_string());
+            break;
         }
     }
-    
-    // PHASE 3: ROLLBACK (If needed)
+
+    // ROLLBACK (If needed): from the bytes this batch read, so a file with
+    // no snapshot (git-ignored) is restored too, each as a journaled undo.
     if let Some(err) = validation_error {
-            // Rollback `undo_count` times
-            for _ in 0..undo_count {
-                let _ = crate::undo::Undoer::undo_last(root, journal);
+        let mut rolled_back = 0usize;
+        let mut rollback_failures = Vec::new();
+        for written in &success_paths {
+            let Some(original) = originals.get(written) else {
+                continue;
+            };
+            match crate::undo::restore_original(written, original, journal) {
+                Ok(()) => rolled_back += 1,
+                Err(e) => rollback_failures.push(format!("{}: {}", written.display(), e)),
             }
-            return IvaldiResponse::error("transaction_failed", format!("Transaction aborted. Rolled back {} changes. Cause: {}", undo_count, err));
+        }
+        let mut message = format!(
+            "Transaction aborted. Rolled back {} of {} written file(s). Cause: {}",
+            rolled_back, undo_count, err
+        );
+        if !rollback_failures.is_empty() {
+            message.push_str(&format!(
+                " Rollback failed for: {}",
+                rollback_failures.join("; ")
+            ));
+        }
+        return IvaldiResponse::error("transaction_failed", message);
     }
-    
+
     // Generate UI Diffs for the transaction
     let mut response = IvaldiResponse::success(success_paths);
-    for path in &unique_paths {
-        if let (Some(orig), Some(new)) = (original_states.get(path), file_states.get(path)) {
-            let diff = similar::TextDiff::from_lines(orig, new);
-            let unified_diff = diff.unified_diff().context_radius(3).header(&path.display().to_string(), &path.display().to_string()).to_string();
-            if !unified_diff.is_empty() {
-                response.ui_diffs.push(format!("```diff\n{}\n```", unified_diff));
-            }
-        }
+    response
+        .advisory
+        .extend(heuristic_advisories(&heuristics_triggered));
+    response.advisory.extend(site_advisories(&sites));
+    response.ui_diffs = batch_diffs;
+
+    // Agent-addressed diff, heuristic-gated (see edit_file)
+    if !heuristics_triggered.is_empty() && !response.ui_diffs.is_empty() {
+        response.advisory.push(diff_advisory(
+            &heuristics_triggered,
+            &response.ui_diffs.clone(),
+        ));
     }
-    
+
     response
 }

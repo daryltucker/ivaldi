@@ -25,8 +25,18 @@
 !requirements.txt
 !Dockerfile
 !Makefile
+!scripts/
 !docs
 !ivaldi-cli/
 !ivaldi-core/
 !ivaldi-server/
 !tests/
+
+# Machine-specific: build output is redirected to /data (see .cargo/config.toml).
+# Absolute paths, so this must not be committed.
+.cargo/
+
+# Live session state must never be committed; tests write sessions.toml next to
+# IVALDI_CONFIG and a bug once pointed that at the fixtures dir.
+tests/fixtures/sessions.toml
+tests/middleware_verify/

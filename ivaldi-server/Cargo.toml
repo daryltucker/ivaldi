@@ -4,11 +4,15 @@
 #   MCP (Model Context Protocol) server for AI Agent file operations.
 #   This is the primary interface for Agents interacting with ivaldi.
 #
-# ARCHITECTURE:
-#   main.rs      → Entry point, server initialization
-#   handler.rs   → JSON-RPC request handling
-#   tools/       → MCP tool implementations
-#   resources/   → MCP resource exposure
+# ARCHITECTURE (src/):
+#   main.rs, cli.rs        → Entry point, arguments, logging
+#   protocol.rs            → JSON-RPC / MCP framing
+#   transport_stdio.rs     → stdio transport (default)
+#   server_http.rs         → HTTP transport (axum)
+#   server/, state.rs      → request dispatch and shared state
+#   tools/                 → the MCP tools, their middleware and sessions
+#   response/              → MCP and OpenAI-shaped response rendering
+#   adt/                   → best-effort wisdom client (reqwest), optional
 #
 # PHILOSOPHY:
 #   - Agent-first design (JSON everywhere)
@@ -16,17 +20,18 @@
 #   - Pre-flight validation on all writes
 #   - ADT integration for prophetic errors
 #
-# MCP TOOLS EXPOSED (Planned):
-#   - find_files, list_dir, read_file
-#   - create_file, write_file, edit_file
-#   - run_command (whitelisted)
-#   - undo, history
+# MCP TOOLS EXPOSED:
+#   find_files, list_dir, tree, read_file, read_files, search_code, search_text,
+#   analyze_file, analyze_dir, slice_codebase, trace_symbol, git_read, read_syslogs,
+#   write_file, edit_file, edit_files, rename_symbol, append_to_section,
+#   toggle_checkbox, run_command, undo, session_init/get/update/list
+#   (the generated list with schemas: docs/MAN_AGENT.json)
 #
 # THE THIRD CHANNEL:
 #   Every MCP response includes the advisory array.
 #   Agents can scan for warnings without full re-evaluation.
 #
-# See: docs/MAN_AGENT.md, docs/MCP_SERVER.md (once implemented)
+# See: docs/MCP_SERVER.md, docs/AGENTS.md, docs/MAN_AGENT.json
 
 [package]
 name = "ivaldi-server"
@@ -34,7 +39,7 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-repository = "https://github.com/daryltucker/ivaldi"
+repository.workspace = true
 
 [lib]
 name = "ivaldi_server"
@@ -62,11 +67,6 @@ thiserror = { workspace = true }
 ivaldi-core = { path = "../ivaldi-core" }
 reqwest = { version = "0.12", features = ["json"] }
 axum = { version = "0.7", features = ["macros"] }
-tower = "0.4"
-tower-http = { version = "0.5", features = ["cors", "trace"] }
-
-# MCP / JSON-RPC (future)
-# Will need: jsonrpsee or similar
 
 [build-dependencies]
 schemars = { workspace = true }
@@ -79,6 +79,10 @@ ivaldi-core.workspace = true
 
 [dev-dependencies]
 tempfile = "3.26.0"
+# Wire tests build real repositories to drive git_read against.
+git2 = "0.19"
+# Env-mutating tests (set_var/remove_var) must not race parallel test threads.
+serial_test = "3"
 
 # Linux-only: tracing-journald requires libsystemd (not available on macOS/Windows)
 [target.'cfg(target_os = "linux")'.dependencies]

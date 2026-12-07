@@ -30,15 +30,15 @@ Ivaldi detects the "Base Whitespace" of the target site. If a replacement is sma
 
 **Advisory**: Logged as `indentation_healing` at **Info** level.
 
-## 2.1 Indentation Mismatch Detection (Added 2026-04-30)
+## 2.1 Indentation Mismatch (a refusal)
 
 ### The Problem
-Agents sometimes provide replacements that are already indented to a different depth than the target site. Previously, if the replacement already had whitespace, the heuristic skipped silently — the agent got no feedback that their indentation didn't match.
+Agents sometimes provide replacements that are already indented, but to a different depth than the target site. Re-indenting them would be a guess, and writing them as sent would break the file.
 
 ### The Solution
-When a replacement starts with whitespace but it differs from the target site's indentation, Ivaldi leaves the replacement verbatim (does not re-indent) but triggers an `indentation_mismatch` heuristic. The advisory reports both the replacement's whitespace count and the target's whitespace count.
+When a replacement starts with whitespace that differs from the target site's indentation, the edit is refused (`invalid_arg`) and nothing is written. The message gives both counts and the two ways to succeed: send the replacement at indent 0 (Ivaldi shifts it), or at exactly the target's indent.
 
-**Advisory**: Logged as `indentation_mismatch` at **Info** level with repl/target whitespace counts.
+**Error**: `Indentation mismatch: replacement has N spaces, target has M spaces.`
 
 ## 3. Advisory Philosophy: Transparent Instrumentation
 Ivaldi's advisories are not intended as "opinions" or "coaching" from the tool to the Agent. Instead, they serve as **Transparent Instrumentation**.
@@ -49,3 +49,16 @@ By disclosing exactly when and why a heuristic was triggered, we provide the Age
 3.  Operate with full visibility into the "Third Channel" of tool activity.
 
 Performance and scale have been verified against **10MB+ files** and deep nesting.
+
+## 4. Anchor verbatim rule (no Smart Surgery)
+`anchor` replacements bypass indentation-healing/anchor-trimming: exact text in, exact bytes out (uniqueness is the safety property). An anchor is an exact substring match, whitespace included — a single-line anchor may be part of a line. Misses return ±5 context lines, and say so when only leading whitespace differs (`whitespace_only`).
+
+## 5. `query` edits: the element's bytes, symmetric read/write
+
+A `query` resolves to the element's exact byte span (vecq source info), not its lines. Consequences:
+
+- **No indentation healing, no anchor trimming** on `query` edits. The agent writes the element exactly as `read_file --query` returned it: a nested method's first line carries no indent (the span starts after it); the rest carries the file's indent. Sections 1–2 above apply to `grep`/`from_line` edits only.
+- **Newline adoption**: the replacement takes the file's line-ending style, and one trailing newline is dropped — an element's span never includes its own line ending (its trailing trivia does).
+- **Separator trimming** (`separator_trimming`, Info): a `,` or `;` that the file already has right after the element is the element's trivia, not its text. A replacement that ends with the same separator would duplicate it; the copy is dropped and reported.
+- **Delete** (empty replacement): the element goes with the leading trivia it owns (blank lines, the doc comment that describes it) and its trailing trivia through the end of its line, so nothing is orphaned. Trivia lines that are pure punctuation (a JSON root bracket) are structure and stay. A file never starts with a blank line afterwards.
+- **No line fallback**: an element vecq returns without a span is refused (`missing_span`) with the ±5-line context window. That is a parser contract violation, not an addressing error.

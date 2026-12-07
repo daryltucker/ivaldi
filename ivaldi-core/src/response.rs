@@ -38,9 +38,9 @@
 //! 3. **Error includes machine-readable code** - For pattern matching
 //! 4. **Result is generic** - Operations define their own success payload
 
-use serde::{Deserialize, Serialize};
-use schemars::JsonSchema;
 use crate::advisory::AdvisoryMessage;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// Unified response for all ivaldi operations.
 ///
@@ -53,20 +53,20 @@ pub struct IvaldiResponse<T> {
     /// Whether the operation failed
     #[serde(rename = "isError")]
     pub is_error: bool,
-    
+
     /// The operation content/result (null on error)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<T>,
-    
+
     /// Visual diffs intended for human consumption (zero-context UI)
     #[serde(default)]
     pub ui_diffs: Vec<String>,
-    
+
     /// Advisory messages - the third channel
     /// Always an array for consistent parsing
     #[serde(default)]
     pub advisory: Vec<AdvisoryMessage>,
-    
+
     /// Detailed error information (null on success)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorDetail>,
@@ -77,14 +77,14 @@ pub struct IvaldiResponse<T> {
 pub struct ErrorDetail {
     /// Machine-readable error code (e.g., "file_not_found")
     pub code: String,
-    
+
     /// Human/agent readable error message
     pub message: String,
-    
+
     /// Suggested action to resolve the error
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
-    
+
     /// Additional context for debugging
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<serde_json::Value>,
@@ -105,7 +105,7 @@ impl<T> IvaldiResponse<T> {
             error: None,
         }
     }
-    
+
     /// Create a successful response with content and multiple advisories
     pub fn success_with_advisory(content: T, advisories: Vec<AdvisoryMessage>) -> Self {
         Self {
@@ -116,7 +116,7 @@ impl<T> IvaldiResponse<T> {
             error: None,
         }
     }
-    
+
     /// Create an error response
     pub fn error(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
@@ -132,7 +132,7 @@ impl<T> IvaldiResponse<T> {
             }),
         }
     }
-    
+
     /// Create an error response from an IvaldiError
     pub fn from_error(err: crate::error::IvaldiError) -> Self {
         Self {
@@ -154,19 +154,19 @@ impl<T> IvaldiResponse<T> {
         self.advisory.push(advisory);
         self
     }
-    
+
     /// Add a UI visual diff
     pub fn with_ui_diff(mut self, diff: impl Into<String>) -> Self {
         self.ui_diffs.push(diff.into());
         self
     }
-    
+
     /// Add multiple advisory messages
     pub fn with_advisories(mut self, mut advisories: Vec<AdvisoryMessage>) -> Self {
         self.advisory.append(&mut advisories);
         self
     }
-    
+
     /// Add a hint to an error response
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         if let Some(ref mut err) = self.error {
@@ -174,7 +174,7 @@ impl<T> IvaldiResponse<T> {
         }
         self
     }
-    
+
     /// Add context to an error response
     pub fn with_context(mut self, context: serde_json::Value) -> Self {
         if let Some(ref mut err) = self.error {
@@ -182,28 +182,28 @@ impl<T> IvaldiResponse<T> {
         }
         self
     }
-    
+
     /// Check if the response represents a successful operation
     pub fn is_success(&self) -> bool {
         !self.is_error && self.content.is_some()
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_success_response() {
         let resp: IvaldiResponse<String> = IvaldiResponse::success("hello".to_string());
         assert!(!resp.is_error);
         assert!(resp.error.is_none());
     }
-    
+
     #[test]
     fn test_error_response() {
-        let resp: IvaldiResponse<()> = IvaldiResponse::error("file_not_found", "Path does not exist");
+        let resp: IvaldiResponse<()> =
+            IvaldiResponse::error("file_not_found", "Path does not exist");
         assert!(resp.is_error);
         assert!(resp.content.is_none());
         assert!(resp.error.is_some());

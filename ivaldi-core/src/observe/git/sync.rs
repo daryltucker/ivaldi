@@ -1,9 +1,13 @@
-use std::path::Path;
+use crate::{AdvisoryMessage, IvaldiResponse};
 use git2::Repository;
 use serde_json::Value;
-use crate::IvaldiResponse;
+use std::path::Path;
 
-pub fn git_blame_sync(repo: &Repository, path: &Path, lines: Option<&[usize]>) -> IvaldiResponse<Value> {
+pub fn git_blame_sync(
+    repo: &Repository,
+    path: &Path,
+    lines: Option<&[usize]>,
+) -> IvaldiResponse<Value> {
     use crate::error::IvaldiError;
     let mut options = git2::BlameOptions::new();
     let blame = match repo.blame_file(path, Some(&mut options)) {
@@ -16,12 +20,14 @@ pub fn git_blame_sync(repo: &Repository, path: &Path, lines: Option<&[usize]>) -
         if let Some(hunk) = blame.get_index(i) {
             let commit_id = hunk.final_commit_id();
             let commit = repo.find_commit(commit_id).ok();
-            
+
             let start_line = hunk.final_start_line();
             let num_lines = hunk.lines_in_hunk();
 
             for line in start_line..(start_line + num_lines) {
-                if let Some(targets) = lines && !targets.contains(&line) {
+                if let Some(targets) = lines
+                    && !targets.contains(&line)
+                {
                     continue;
                 }
 
@@ -42,7 +48,12 @@ pub fn git_blame_sync(repo: &Repository, path: &Path, lines: Option<&[usize]>) -
     }))
 }
 
-pub fn git_log_sync(repo: &Repository, path: Option<&Path>, limit: usize, since: Option<&str>) -> IvaldiResponse<Value> {
+pub fn git_log_sync(
+    repo: &Repository,
+    path: Option<&Path>,
+    limit: usize,
+    since: Option<&str>,
+) -> IvaldiResponse<Value> {
     use crate::error::IvaldiError;
     let mut revwalk = match repo.revwalk() {
         Ok(rw) => rw,
@@ -53,7 +64,9 @@ pub fn git_log_sync(repo: &Repository, path: Option<&Path>, limit: usize, since:
         return IvaldiResponse::from_error(IvaldiError::Git(e));
     }
 
-    if let Some(since_ref) = since && let Ok(oid) = repo.revparse_single(since_ref).map(|obj| obj.id()) {
+    if let Some(since_ref) = since
+        && let Ok(oid) = repo.revparse_single(since_ref).map(|obj| obj.id())
+    {
         // Check if we can hide this rev
         let _ = revwalk.hide(oid);
     }
@@ -74,16 +87,20 @@ pub fn git_log_sync(repo: &Repository, path: Option<&Path>, limit: usize, since:
 
         // Date filter
         if let Some(since_str) = since {
-             let duration = match since_str {
+            let duration = match since_str {
                 "1d" => chrono::Duration::days(1),
                 "1w" => chrono::Duration::weeks(1),
                 "1m" => chrono::Duration::days(30),
-                _ => chrono::DateTime::parse_from_rfc3339(since_str).map(|dt| chrono::Utc::now().signed_duration_since(dt.with_timezone(&chrono::Utc))).unwrap_or(chrono::Duration::zero()),
-             };
-             let cutoff = (chrono::Utc::now() - duration).timestamp();
-             if commit.time().seconds() < cutoff {
-                 break; // Revwalk is reverse chronological, so we can stop
-             }
+                _ => chrono::DateTime::parse_from_rfc3339(since_str)
+                    .map(|dt| {
+                        chrono::Utc::now().signed_duration_since(dt.with_timezone(&chrono::Utc))
+                    })
+                    .unwrap_or(chrono::Duration::zero()),
+            };
+            let cutoff = (chrono::Utc::now() - duration).timestamp();
+            if commit.time().seconds() < cutoff {
+                break; // Revwalk is reverse chronological, so we can stop
+            }
         }
 
         // Path filter
@@ -91,19 +108,24 @@ pub fn git_log_sync(repo: &Repository, path: Option<&Path>, limit: usize, since:
             let mut changed = false;
             let tree = commit.tree().ok();
             let parent_tree = commit.parent(0).ok().and_then(|p| p.tree().ok());
-            
+
             if let Some(t) = tree {
-                let diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&t), None).ok();
+                let diff = repo
+                    .diff_tree_to_tree(parent_tree.as_ref(), Some(&t), None)
+                    .ok();
                 if let Some(d) = diff {
                     for delta in d.deltas() {
-                        if delta.new_file().path() == Some(p) || delta.old_file().path() == Some(p) {
+                        if delta.new_file().path() == Some(p) || delta.old_file().path() == Some(p)
+                        {
                             changed = true;
                             break;
                         }
                     }
                 }
             }
-            if !changed { continue; }
+            if !changed {
+                continue;
+            }
         }
 
         commits.push(serde_json::json!({
@@ -119,21 +141,60 @@ pub fn git_log_sync(repo: &Repository, path: Option<&Path>, limit: usize, since:
         }
     }
 
-    IvaldiResponse::success(serde_json::json!({
+    let mut response = IvaldiResponse::success(serde_json::json!({
         "commits": commits
-    }))
+    }));
+    // An empty result WITH a narrowing filter is a distinct fact from
+    // "the history is empty" — name the filters that matched nothing so a
+    // typo'd pathspec is distinguishable from a quiet branch.
+    if commits.is_empty() {
+        let mut filters: Vec<String> = Vec::new();
+        let mut hints: Vec<String> = Vec::new();
+        if let Some(p) = path {
+            filters.push(format!("pathspec '{}'", p.display()));
+            hints.push("the path may not exist on this branch".to_string());
+        }
+        if let Some(s) = since {
+            filters.push(format!("since '{}'", s));
+            hints.push("the window may exclude every commit".to_string());
+        }
+        if !filters.is_empty() {
+            response = response.with_advisory(AdvisoryMessage::tool_info(format!(
+                "no commits matched {} — an empty result with filters does not mean the history is empty ({})",
+                filters.join(" and "),
+                hints.join("; ")
+            )));
+        }
+    }
+    response
 }
 
-pub fn git_diff_sync(repo: &Repository, from: &str, to: &str, path: Option<&Path>, stat_only: Option<bool>) -> IvaldiResponse<Value> {
+pub fn git_diff_sync(
+    repo: &Repository,
+    from: &str,
+    to: &str,
+    path: Option<&Path>,
+    stat_only: Option<bool>,
+) -> IvaldiResponse<Value> {
     use crate::error::IvaldiError;
     let from_obj = match repo.revparse_single(from) {
         Ok(obj) => obj,
-        Err(e) => return IvaldiResponse::from_error(IvaldiError::InvalidArgument(format!("Failed to resolve 'from' ref {}: {}", from, e))),
+        Err(e) => {
+            return IvaldiResponse::from_error(IvaldiError::InvalidArgument(format!(
+                "Failed to resolve 'from' ref {}: {}",
+                from, e
+            )));
+        }
     };
 
     let to_obj = match repo.revparse_single(to) {
         Ok(obj) => obj,
-        Err(e) => return IvaldiResponse::from_error(IvaldiError::InvalidArgument(format!("Failed to resolve 'to' ref {}: {}", to, e))),
+        Err(e) => {
+            return IvaldiResponse::from_error(IvaldiError::InvalidArgument(format!(
+                "Failed to resolve 'to' ref {}: {}",
+                to, e
+            )));
+        }
     };
 
     let from_tree = from_obj.peel_to_tree().ok();
@@ -154,7 +215,7 @@ pub fn git_diff_sync(repo: &Repository, from: &str, to: &str, path: Option<&Path
             Ok(s) => s,
             Err(e) => return IvaldiResponse::from_error(IvaldiError::Git(e)),
         };
-        
+
         return IvaldiResponse::success(serde_json::json!({
             "from": from,
             "to": to,
@@ -183,7 +244,7 @@ pub fn git_diff_sync(repo: &Repository, from: &str, to: &str, path: Option<&Path
                 current_diff.clear();
             }
         }
-        
+
         match line.origin() {
             '+' | '-' | ' ' | 'H' | 'F' => {
                 current_diff.push(line.origin());
@@ -192,7 +253,8 @@ pub fn git_diff_sync(repo: &Repository, from: &str, to: &str, path: Option<&Path
             _ => {}
         }
         true
-    }).ok();
+    })
+    .ok();
 
     if let Some(prev_p) = current_file {
         files.push(serde_json::json!({
@@ -208,10 +270,17 @@ pub fn git_diff_sync(repo: &Repository, from: &str, to: &str, path: Option<&Path
     }))
 }
 
-pub fn git_search_sync(repo: &Repository, query: &str, path: Option<&Path>, limit: usize) -> IvaldiResponse<Value> {
+pub fn git_search_sync(
+    repo: &Repository,
+    query: &str,
+    path: Option<&Path>,
+    limit: usize,
+) -> IvaldiResponse<Value> {
     let mut revwalk = match repo.revwalk() {
         Ok(rw) => rw,
-        Err(e) => return IvaldiResponse::error("git_error", format!("Failed to create revwalk: {}", e)),
+        Err(e) => {
+            return IvaldiResponse::error("git_error", format!("Failed to create revwalk: {}", e));
+        }
     };
     revwalk.push_head().ok();
 
@@ -224,18 +293,26 @@ pub fn git_search_sync(repo: &Repository, query: &str, path: Option<&Path>, limi
     };
 
     for id in revwalk {
-        let id = match id { Ok(id) => id, Err(_) => continue };
-        let commit = match repo.find_commit(id) { Ok(c) => c, Err(_) => continue };
-        
+        let id = match id {
+            Ok(id) => id,
+            Err(_) => continue,
+        };
+        let commit = match repo.find_commit(id) {
+            Ok(c) => c,
+            Err(_) => continue,
+        };
+
         let tree = commit.tree().ok();
         let parent_tree = commit.parent(0).ok().and_then(|p| p.tree().ok());
-        
+
         let mut options = git2::DiffOptions::new();
         if let Some(p) = path {
             options.pathspec(p);
         }
 
-        let diff = repo.diff_tree_to_tree(parent_tree.as_ref(), tree.as_ref(), Some(&mut options)).ok();
+        let diff = repo
+            .diff_tree_to_tree(parent_tree.as_ref(), tree.as_ref(), Some(&mut options))
+            .ok();
         let mut found = false;
         let mut context = String::new();
 
@@ -250,7 +327,8 @@ pub fn git_search_sync(repo: &Repository, query: &str, path: Option<&Path>, limi
                     }
                 }
                 true
-            }).ok();
+            })
+            .ok();
         }
 
         if found {
@@ -270,33 +348,5 @@ pub fn git_search_sync(repo: &Repository, query: &str, path: Option<&Path>, limi
 
     IvaldiResponse::success(serde_json::json!({
         "commits": results
-    }))
-}
-
-pub fn git_raw_sync(args: Vec<String>) -> IvaldiResponse<Value> {
-    use std::process::{Command, Stdio};
-    use crate::util::process::ProcessGuard;
-    use crate::error::IvaldiError;
-    
-    let mut cmd = Command::new("git");
-    cmd.args(&args);
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
-
-    let pg = match ProcessGuard::spawn(&mut cmd) {
-        Ok(p) => p,
-        Err(e) => return IvaldiResponse::from_error(IvaldiError::Io(e)),
-    };
-
-    let output = match pg.wait_with_output() {
-        Ok(o) => o,
-        Err(e) => return IvaldiResponse::from_error(IvaldiError::Io(e)),
-    };
-
-    IvaldiResponse::success(serde_json::json!({
-        "status": "completed",
-        "exit_code": output.status.code(),
-        "stdout": String::from_utf8_lossy(&output.stdout),
-        "stderr": String::from_utf8_lossy(&output.stderr)
     }))
 }
